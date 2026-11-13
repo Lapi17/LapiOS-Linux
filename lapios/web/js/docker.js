@@ -342,8 +342,8 @@ const ContainerSettings = {
     if (s.cpu_shares && !cpuOpts.some(o => o[0] === s.cpu_shares)) cpuOpts.push([s.cpu_shares, `Custom (${s.cpu_shares})`]);
     const nets = Array.from(new Set([s.network, 'bridge', 'host', ...s.networks.filter(n => n !== 'none')]));
     const src = s.source.type === 'compose'
-      ? `Compose app (${esc(s.source.project)}/${esc(s.source.service)}) – modifying this will cause a <span class="mono">${esc(s.source.files[0])}</span> save to file, backup before.`
-      : 'Standalone container – during backup, LapiOS recreates the container (volumes and data remain).';
+      ? `Compose app (${esc(s.source.project)}/${esc(s.source.service)}) – changes are saved to <span class="mono">${esc(s.source.files[0])}</span>, a backup is made first.`
+      : 'Standalone container – on save, LapiOS recreates the container (volumes and data remain).';
     const body = h(`<div class="cset">
       <div class="row wrap" style="align-items:flex-start">
         <div class="field grow" style="min-width:220px"><label>Docker image *</label><input class="input mono" data-f="image"></div>
@@ -363,14 +363,14 @@ const ContainerSettings = {
       <div class="cset-sec" data-sec="cmd"><div class="row between"><b>Container command</b><span data-add></span></div></div>
       <div class="field"><label>Privileged mode</label><label class="switch"><input type="checkbox" data-f="privileged"><span></span></label></div>
       ${s.gpu_available || s.gpu ? `<div class="field"><label>NVIDIA GPU (hardware video encoding/decoding, CUDA – e.g., Jellyfin, Immich)</label><label class="switch"><input type="checkbox" data-f="gpu"><span></span></label></div>` : ''}
-      <div class="field"><label>Memory limit exceeded: <b data-memlbl></b></label>
+      <div class="field"><label>Memory limit: <b data-memlbl></b></label>
         <input type="range" min="0" max="${ms.max}" step="1" data-f="mem" style="width:100%;accent-color:var(--accent)">
         <div class="row between tiny muted">${ms.steps.map(x => `<span>${x}</span>`).join('')}<span>unlimited</span></div></div>
       <div class="row wrap">
         <div class="field grow"><label>CPU resource allocation</label><select class="input" data-f="cpu">${cpuOpts.map(o => `<option value="${o[0]}">${esc(o[1])}</option>`).join('')}</select></div>
-        <div class="field grow"><label>Reboot procedure</label><select class="input" data-f="restart">
+        <div class="field grow"><label>Restart policy</label><select class="input" data-f="restart">
           <option value="unless-stopped">unless-stopped</option><option value="always">always</option><option value="on-failure">on-failure</option><option value="no">no</option></select></div></div>
-      <div class="field"><label>Storage capabilities (cap-add) – comma-separated</label><input class="input mono" data-f="caps" placeholder="NET_ADMIN, SYS_MODULE"></div>
+      <div class="field"><label>Capabilities (cap-add) – comma-separated</label><input class="input mono" data-f="caps" placeholder="NET_ADMIN, SYS_MODULE"></div>
       <div class="field"><label>Container name</label><input class="input mono" data-f="name"></div>
       <div class="alert info small">${icon('info')}<div>${src}</div></div></div>`);
     const f = k => $(`[data-f="${k}"]`, body);
