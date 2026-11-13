@@ -315,14 +315,3 @@ const Palette = {
 };
 
 App.boot();
-
-/* Footer donation address. navigator.clipboard is unavailable over plain HTTP, hence the textarea. */
-$('#donate-copy').onclick = () => {
-  const ta = document.createElement('textarea');
-  ta.value = $('#donate-addr').textContent;
-  document.body.appendChild(ta);
-  ta.select();
-  const ok = document.execCommand('copy');
-  ta.remove();
-  toast(ok ? 'Address copied.' : 'Select the address to copy it.', ok ? 'ok' : 'warn');
-};
