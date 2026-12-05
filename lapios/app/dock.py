@@ -8,7 +8,7 @@ import shutil
 import threading
 import time
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 
 import core
 import sysinfo
@@ -948,8 +948,23 @@ def appstore_check(data: dict = Body(...)):
     return {"existing": existing, "busy_ports": sorted(set(busy_ports))}
 
 
+def sensitive_host_path(p):
+    """Host folder whose mounting into a container amounts to control over the machine (system folders, their
+    parents, home folders with .ssh / shell start-up files)."""
+    import files
+    p = os.path.normpath(p)
+    if re.match(r"^/dev/(tty(USB|ACM|AMA)\d+|serial/by-id/[^/]+)$", p):  # a serial adapter (e.g. Zigbee stick) is fine
+        return False
+    if p == "/" or files.is_system_path(p) or any(p == r or p.startswith(r + "/") for r in ("/run", "/var/run")):
+        return True
+    if any(s.startswith(p.rstrip("/") + "/") for s in files.SYSTEM_PREFIXES):
+        return True
+    parts = [x for x in p.split("/") if x]
+    return parts[:1] == ["home"] and len(parts) <= 2
+
+
 @router.post("/api/appstore/install")
-def appstore_install(data: dict = Body(...)):
+def appstore_install(request: Request, data: dict = Body(...)):
     app = _find_app(data.get("app_id"))
     name = str(data.get("name") or app["id"]).strip()
     d = stack_dir(name)
@@ -962,7 +977,11 @@ def appstore_install(data: dict = Body(...)):
     values = data.get("fields") or {}
     text, ctx = render(app, name, values)
     if data.get("compose"):
-        text = data["compose"]
+        # An edited compose file is the same as a custom application (POST /api/stacks): password confirmation
+        core.require_elevated(request)
+        text = str(data["compose"])
+    if any(f.get("type") == "path" and sensitive_host_path(ctx[f["key"]].replace("$$", "$")) for f in app.get("fields", [])):
+        core.require_elevated(request)
     busy = sysinfo.listening_ports()
     for field in app.get("fields", []):
         if field.get("type") == "port" and int(ctx[field["key"]]) in busy:

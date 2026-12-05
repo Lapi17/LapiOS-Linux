@@ -64,11 +64,38 @@ def access(request, path):
     """Regular user can only work in the folders assigned to them (cannot escape via symbolic link)."""
     user = core.current_user(request)
     if user.get("role") == "admin":
+        if not user.get("elevated") and is_secret_path(path):
+            core.fail("Confirm your password for this operation.", 428)
         return path
     for root in user.get("roots") or []:
         if _within(path, root):
             return path
     core.fail("Access denied to this folder.", 403)
+
+
+SECRET_FILES = ("/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/sudoers")
+SECRET_DIRS = ("/root", "/etc/ssh", "/etc/sudoers.d")
+
+
+def is_secret_path(path):
+    """Passwords, keys and LapiOS's own data (accounts, sessions, tokens): even reading them needs confirmation."""
+    if not core.IS_LINUX:
+        return False
+    data = os.path.realpath(core.DATA_DIR)
+    trash = os.path.join(data, "trash")
+    for p in {os.path.normpath(path), os.path.realpath(path)}:
+        if p in SECRET_FILES or "/.ssh/" in p + "/":
+            return True
+        if any(p == d or p.startswith(d + "/") for d in SECRET_DIRS):
+            return True
+        if (p == data or p.startswith(data + "/")) and not (p == trash or p.startswith(trash + "/")):
+            return True
+        base = os.path.basename(p)
+        if base.startswith("lapios-") and ".tar.gz" in base:  # backup archive that contains the LapiOS data
+            for b in core.config.data.get("backups") or []:
+                if b.get("include_lapios") and b.get("dest") and os.path.dirname(p) == os.path.normpath(b["dest"]):
+                    return True
+    return False
 
 
 def apath(request, path):
@@ -1241,6 +1268,8 @@ def chmod(request: Request, data: dict = Body(...)):
         core.fail("Invalid permissions (e.g., 755).")
     mode = int(mode_s, 8)
     owner = str(data.get("owner") or "").strip()
+    if mode & 0o6000 or owner.split(":")[0] in ("root", "0"):
+        core.require_elevated(request)  # setuid/setgid or a root-owned file: a way to gain root
     targets = [path]
     if data.get("recursive") and os.path.isdir(path):
         for root, dirs, files in os.walk(path):

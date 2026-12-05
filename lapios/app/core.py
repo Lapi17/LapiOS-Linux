@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import HTTPException
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PRODUCT = "LapiOS"
 IS_LINUX = sys.platform.startswith("linux")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

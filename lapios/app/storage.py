@@ -6,7 +6,7 @@ import shutil
 import time
 
 import psutil
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 
 import core
 
@@ -512,11 +512,13 @@ def _shares():
 
 
 def _owner_name(path):
+    """Owner of the shared folder; root is never forced (that would give root write access over the network)."""
     try:
         import pwd
-        return pwd.getpwuid(os.stat(path).st_uid).pw_name
+        st = os.stat(path)
+        return pwd.getpwuid(st.st_uid).pw_name if st.st_uid != 0 else None
     except Exception:
-        return "root"
+        return None
 
 
 def _write_samba():
@@ -524,11 +526,12 @@ def _write_samba():
         return
     blocks =["# LapiOS generates this file - manual modifications will be overwritten."]
     for s in _shares():
+        owner = _owner_name(s["path"])
         blocks.append("[%s]\n   path = %s\n   comment = %s\n   browseable = yes\n   read only = %s\n"
-                      "   guest ok = %s\n   force user = %s\n   create mask = 0664\n   directory mask = 0775\n"
+                      "   guest ok = %s\n%s   create mask = 0664\n   directory mask = 0775\n"
                       % (s["name"], s["path"], s.get("comment") or "LapiOS share",
                          "yes" if s.get("readonly") else "no", "yes" if s.get("guest") else "no",
-                         _owner_name(s["path"])))
+                         "   force user = %s\n" % owner if owner else ""))
     with open(SAMBA_INCLUDE, "w") as f:
         f.write("\n".join(blocks))
     try:
@@ -537,7 +540,7 @@ def _write_samba():
     except OSError:
         conf = "[global]\n   workgroup = WORKGROUP\n   server string = %h\n   map to guest = bad user\n"
     if SAMBA_INCLUDE not in conf:
-        conf = conf.rstrip("\n") + "LapiOS shares\ninclude = %s" % SAMBA_INCLUDE
+        conf = conf.rstrip("\n") + "\n\n# LapiOS shares\ninclude = %s\n" % SAMBA_INCLUDE
         with open(SMB_CONF, "w") as f:
             f.write(conf)
     core.run(["systemctl", "reload-or-restart", _smb_service()], timeout=60)
@@ -581,7 +584,7 @@ def samba_install():
 
 
 @router.post("/api/storage/samba/shares")
-def samba_add(data: dict = Body(...)):
+def samba_add(request: Request, data: dict = Body(...)):
     if not core.which("smbd"):
         core.fail("Samba is not installed.")
     name = str(data.get("name", "")).strip()
@@ -590,6 +593,11 @@ def samba_add(data: dict = Body(...)):
         core.fail("Invalid share name.")
     if not path.startswith("/") or not os.path.isdir(path) or any(c in path for c in "\n\r"):
         core.fail("The folder does not exist.")
+    import dock
+    if dock.sensitive_host_path(path):
+        if data.get("guest") and not data.get("readonly"):
+            core.fail("A system folder cannot be shared writable for guests.", 403)
+        core.require_elevated(request)
     comment = re.sub(r"[\r\n\[\]]", " ", str(data.get("comment") or ""))[:80]
     with core.config.lock:
         shares = [s for s in _shares() if s["name"].lower() != name.lower()]
@@ -617,7 +625,8 @@ def samba_user(data: dict = Body(...)):
     pw = str(data.get("password", ""))
     try:
         import pwd
-        pwd.getpwnam(user)
+        if pwd.getpwnam(user).pw_uid == 0:
+            core.fail("The root user cannot get a Samba password.", 403)
     except (KeyError, ImportError):
         core.fail("No such Linux user exists: %s" % user)
     if len(pw) < 4 or "\n" in pw:

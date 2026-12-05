@@ -55,6 +55,9 @@ def sample_values(app):
 
 
 # unit tests (internal functions)
+DATA = ""
+
+
 def unit_tests(tmp):
     section("Internal functions")
     os.environ["LAPIOS_DATA"] = os.path.join(tmp, "unitdata")
@@ -67,6 +70,10 @@ def unit_tests(tmp):
     import backup
     import dock
 
+    check("Sensitive host folders for containers / shares", lambda: all(dock.sensitive_host_path(x) for x in
+          ("/", "/etc", "/var", "/home", "/home/lapi", "/root/.ssh", "/var/run/docker.sock", "/run", "/dev/sda"))
+          and not any(dock.sensitive_host_path(x) for x in ("/DATA", "/DATA/AppData/x", "/home/lapi/Videos", "/mnt/1tb/Media", "/dev/ttyUSB0")))
+    check("Samba never forces root", lambda: storage._owner_name("/") is None)
     secret = base64.b32encode(b"12345678901234567890").decode()
     check("TOTP – RFC 4226 tesztvektorok", lambda: core.totp_code(secret, 0) == "755224" and core.totp_code(secret, 1) == "287082"
           and core.totp_code(secret, 9) == "520489")
@@ -584,7 +591,8 @@ def free_port():
 def api_tests(tmp):
     section("Temporary LapiOS instance started")
     port = free_port()
-    data = os.path.join(tmp, "data")
+    global DATA
+    data = DATA = os.path.join(tmp, "data")
     fs = os.path.join(tmp, "fs")
     os.makedirs(data)
     os.makedirs(fs)
@@ -985,6 +993,24 @@ def security_tests(a, base):
     check("Mount volume confirmation required → 428", lambda: e.req("POST", "/api/storage/pools", {"name": "x"})[0] == 428
           and e.req("POST", "/api/storage/persist", {"mountpoint": "/mnt/x"})[0] == 428)
     check("VPN enabled without confirmation → 428", lambda: e.req("POST", "/api/vpn/%s/enable" % ("a" * 12), {"config": "x"})[0] == 428)
+    store = a.req("GET", "/api/appstore")[1]
+    store_apps = store.get("apps", store) if isinstance(store, dict) else store
+    app_id = next((x["id"] for x in store_apps if isinstance(x, dict) and x.get("id")), "")
+    check("App store: edited compose without confirmation → 428", lambda: e.req("POST", "/api/appstore/install",
+          {"app_id": app_id, "name": "lapiosproba428", "compose": "services:\n  x:\n    image: alpine\n    privileged: true\n"})[0] in (428, 400)
+          and not os.path.exists(os.path.join(DATA, "apps", "lapiosproba428")))
+    fd, suid = tempfile.mkstemp(prefix="lapios-suid-")
+    os.close(fd)
+    check("Setuid permission without confirmation → 428", lambda: e.req("POST", "/api/files/chmod", {"path": suid, "mode": "4755"})[0] == 428
+          and not os.stat(suid).st_mode & 0o4000)
+    os.remove(suid)
+    check("Reading LapiOS data / keys without confirmation → 428", lambda: e.req("GET", "/api/files/raw?path=" + urllib.parse.quote(os.path.join(DATA, "config.json")))[0] == 428
+          and e.req("GET", "/api/files/list?path=/root")[0] == 428)
+    check("Backup of the LapiOS data without confirmation → 428", lambda: e.req("POST", "/api/backups", {
+        "name": "Proba428", "sources": [], "dest": "/tmp", "schedule": "manual", "keep": 1, "include_lapios": True})[0] == 428)
+    if shutil.which("smbd"):
+        check("Samba: writable guest share of a system folder refused", lambda: e.req("POST", "/api/storage/samba/shares",
+              {"name": "proba", "path": "/etc", "guest": True})[0] == 403)
     e.req("POST", "/api/auth/logout")
     _s, _d, hdr = a.req("GET", "/", raw=True, nova=False)
     csp = hdr.get("Content-Security-Policy") or ""

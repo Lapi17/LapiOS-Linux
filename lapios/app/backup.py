@@ -107,9 +107,19 @@ def backups_list():
     return {"backups": out}
 
 
+def _confirm_sensitive(request, b):
+    """A backup that packs LapiOS's own data or secret files into a readable archive needs password confirmation."""
+    import files
+    if b.get("include_lapios") or any(files.is_secret_path(s) or any(files.is_secret_path(x) for x in files.SECRET_DIRS
+                                                                     if x.startswith(s.rstrip("/") + "/"))
+                                      for s in b["sources"]):
+        core.require_elevated(request)
+
+
 @router.post("/api/backups")
-def backups_create(data: dict = Body(...)):
+def backups_create(request: Request, data: dict = Body(...)):
     b = _clean(data)
+    _confirm_sensitive(request, b)
     # due to "armed" mode, scheduled times before creation will not start an immediate backup
     b.update(id=uuid.uuid4().hex[:10], created=time.time(), last_run=0, last_status=None, armed=time.time())
     with core.config.lock:
@@ -119,9 +129,11 @@ def backups_create(data: dict = Body(...)):
 
 
 @router.put("/api/backups/{bid}")
-def backups_update(bid: str, data: dict = Body(...)):
+def backups_update(request: Request, bid: str, data: dict = Body(...)):
     b = _find(bid)
     new = _clean(data, b)
+    if new.get("include_lapios") != b.get("include_lapios") or new["sources"] != b.get("sources"):
+        _confirm_sensitive(request, new)
     with core.config.lock:
         b.update(new)
         b["armed"] = time.time()
@@ -159,7 +171,9 @@ def _find_archive(path):
 @router.get("/api/backups/download")
 def backups_download(request: Request, archive: str):
     import files
-    _find_archive(archive)
+    b, _a = _find_archive(archive)
+    if b.get("include_lapios"):
+        core.require_elevated(request)  # contains accounts, sessions and keys
     return files.serve_file(request, archive, True)
 
 

@@ -2045,5 +2045,7 @@
 "Wake-on-LAN sent": "Wake-on-LAN elküldve",
 "Device shut down": "Eszköz leállítva",
 "Invalid shortcut: {}": "Érvénytelen parancsikon: {}",
-"Invalid icon: {}": "Érvénytelen ikon: {}"
+"Invalid icon: {}": "Érvénytelen ikon: {}",
+"A system folder cannot be shared writable for guests.": "Rendszermappa vendégeknek nem osztható meg írhatóként.",
+"The root user cannot get a Samba password.": "A root felhasználó nem kaphat Samba-jelszót."
 }
