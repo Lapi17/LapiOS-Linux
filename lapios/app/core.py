@@ -124,7 +124,6 @@ DEFAULT_SETTINGS = {
     "quick_links": [],
     "tile_order": [],
     "file_bookmarks": ["/", "/home", "/DATA", "/media", "/mnt"],
-    "wol_devices": [],
     "show_hidden": False,
     "ping_target": "8.8.8.8",
     "alerts": {

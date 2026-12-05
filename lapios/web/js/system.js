@@ -326,7 +326,7 @@ Pages.network = {
           <div class="row mb"><input class="input" id="t-host" placeholder="pl. google.com or 192.168.1.1"><select class="input" style="width:150px" id="t-kind">
             <option value="ping">Ping</option><option value="traceroute">Traceroute</option><option value="dns">DNS resolution</option></select><button class="btn primary" id="t-go">Run</button></div>
           <pre class="pre" id="t-out" style="min-height:140px">The result is displayed here.</pre></div></div>
-        <div class="card"><div class="card-h"><h3>${icon('power')} Wake-on-LAN</h3><div class="actions"><button class="btn sm" id="w-add">${icon('plus', 'sm')} Device</button></div></div>
+        <div class="card"><div class="card-h"><h3>${icon('power')} Devices (Wake-on-LAN)</h3><div class="actions"><button class="btn sm" id="w-add">${icon('plus', 'sm')} Device</button></div></div>
           <div class="card-b" id="w-list"></div></div>
       </div>
       <div class="card mt"><div class="card-h"><h3>${icon('server')} Listening ports (services)</h3><div class="actions"><input class="input sm" style="width:180px" placeholder="Filter…" id="p-q"></div></div>
@@ -382,34 +382,154 @@ Pages.network = {
     $('#t-go', el).onclick = runTool;
     $('#t-host', el).onkeydown = e => { if (e.key === 'Enter') runTool(); };
 
-    const drawWol = () => {
-      const list = (State.settings && State.settings.wol_devices) || [];
-      $('#w-list', el).innerHTML = list.length ? list.map((d, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
-        ${icon('server')}<div class="grow"><b>${esc(d.name)}</b><div class="tiny muted mono">${esc(d.mac)}</div></div>
-        <button class="btn sm primary" data-wake="${i}">${icon('power', 'sm')} Wake</button><button class="btn ghost sm icon" data-del="${i}">${icon('trash', 'sm')}</button></div>`).join('')
-        : '<div class="muted small">Wake up other network devices (PC, NAS) with one click. Enable Wake-on-LAN on the target device.</div>';
-      $$('[data-wake]', el).forEach(b => {
-        b.onclick = async () => { try { await POST('/api/net/wol', list[+b.dataset.wake]); toast('Alarm package sent.'); } catch (e) { toastErr(e); } };
-      });
-      $$('[data-del]', el).forEach(b => {
+    /* Network devices: Wake-on-LAN on, SSH off, live state. Off → only "Wake", on → only "Shut down". */
+    let devs = [], devKey = '', devStatus = {};
+    const STATE = {
+      on: ['ok', 'On'], off: ['', 'Off'], starting: ['warn', 'Starting…'], stopping: ['warn', 'Shutting down…'], unknown: ['', 'Unknown'],
+    };
+    const drawDevs = () => {
+      const box = $('#w-list', el);
+      if (!box) return;
+      if (!devs.length) {
+        box.innerHTML = '<div class="muted small">Switch other machines on your network (PC, NAS) on and off with one click. Enable Wake-on-LAN on the target device.</div>';
+        return;
+      }
+      box.innerHTML = devs.map(d => {
+        const s = devStatus[d.id];
+        const st = s ? s.state : '';
+        const [cls, label] = STATE[st] || ['', 'Checking…'];
+        let action = '';
+        if (st === 'off' || st === 'unknown') action = `<button class="btn sm primary" data-wake="${esc(d.id)}">${icon('power', 'sm')} Wake</button>`;
+        else if (st === 'on' && d.off.method === 'ssh') action = `<button class="btn sm danger" data-off="${esc(d.id)}">${icon('power', 'sm')} Shut down</button>`;
+        else if (st === 'on') action = `<button class="btn ghost sm" data-edit="${esc(d.id)}" title="Shutting down is not set up for this device.">${icon('cog', 'sm')} Set up shutdown</button>`;
+        return `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
+          <span class="dot ${cls}" title="${esc(label)}"></span>
+          <div class="grow" style="min-width:0"><b>${esc(d.name)}</b><div class="tiny muted mono">${esc(d.mac)}${s && s.ip ? ' · ' + esc(s.ip) : (d.host ? ' · ' + esc(d.host) : '')}</div></div>
+          <span class="badge ${cls}">${esc(label)}</span>${action}
+          <button class="btn ghost sm icon" data-edit="${esc(d.id)}" title="Edit">${icon('edit', 'sm')}</button>
+          <button class="btn ghost sm icon" data-del="${esc(d.id)}" title="Delete">${icon('trash', 'sm')}</button></div>`;
+      }).join('');
+      const byId = id => devs.find(d => d.id === id);
+      $$('[data-wake]', box).forEach(b => {
         b.onclick = async () => {
-          const next = list.filter((_, j) => j !== +b.dataset.del);
-          try { State.settings = (await PUT('/api/settings', { wol_devices: next })).settings; drawWol(); } catch (e) { toastErr(e); }
+          b.classList.add('loading');
+          try { await POST(`/api/net/devices/${b.dataset.wake}/wake`); toast('Wake-up packet sent.'); devStatus[b.dataset.wake] = { ...(devStatus[b.dataset.wake] || {}), state: 'starting' }; drawDevs(); } catch (e) { toastErr(e); loadStatus(true); } finally { b.classList.remove('loading'); }
+        };
+      });
+      $$('[data-off]', box).forEach(b => {
+        b.onclick = async () => {
+          const d = byId(b.dataset.off);
+          if (!d || !await confirmDlg('Shut down device', `${d.name} will be shut down. Unsaved work on it may be lost.`, { danger: true, ok: 'Shut down' })) return;
+          b.classList.add('loading');
+          try { await POST(`/api/net/devices/${d.id}/shutdown`); toast('Shutdown command sent.'); devStatus[d.id] = { ...(devStatus[d.id] || {}), state: 'stopping' }; drawDevs(); } catch (e) { toastErr(e); loadStatus(true); } finally { b.classList.remove('loading'); }
+        };
+      });
+      $$('[data-edit]', box).forEach(b => { b.onclick = () => devDialog(byId(b.dataset.edit)); });
+      $$('[data-del]', box).forEach(b => {
+        b.onclick = async () => {
+          const d = byId(b.dataset.del);
+          if (!d || !await confirmDlg('Delete device', `${d.name} will be removed from the list.`, { ok: 'Delete' })) return;
+          try { await api(`/api/net/devices/${d.id}`, { method: 'DELETE' }); await loadDevs(); } catch (e) { toastErr(e); }
         };
       });
     };
-    drawWol();
-    $('#w-add', el).onclick = async () => {
-      const v = await formDlg('Wake-on-LAN device', [
-        { name: 'name', label: 'Name', placeholder: 'pl. Asztali PC' },
-        { name: 'mac', label: 'MAC address', placeholder: 'AA:BB:CC:DD:EE:FF' },
-        { name: 'broadcast', label: 'Broadcast address (optional)', placeholder: '255.255.255.255' },
-      ], { ok: 'Add', icon: 'power' });
-      if (!v || !v.name || !v.mac) return;
-      if (!/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(v.mac.trim())) { toast('Invalid MAC address.', 'err'); return; }
-      const next = [...((State.settings && State.settings.wol_devices) || []), { name: v.name.trim(), mac: v.mac.trim(), broadcast: v.broadcast.trim() }];
-      try { State.settings = (await PUT('/api/settings', { wol_devices: next })).settings; drawWol(); } catch (e) { toastErr(e); }
+    const loadStatus = async (fresh = false) => {
+      if (!devs.length) return;
+      try { devStatus = (await GET('/api/net/devices/status' + (fresh ? '?fresh=1' : ''))).status; } catch (e) { return; }
+      if (ctx.alive) drawDevs();
     };
+    const loadDevs = async () => {
+      try { const r = await GET('/api/net/devices'); devs = r.devices; devKey = r.key; } catch (e) { $('#w-list', el).innerHTML = `<div class="muted small">${esc(e.message)}</div>`; return; }
+      if (!ctx.alive) return;
+      drawDevs();
+      loadStatus();
+    };
+    const SETUP = {
+      linux: key => `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${key}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+echo "$USER ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff" | sudo tee /etc/sudoers.d/lapios-poweroff && sudo chmod 440 /etc/sudoers.d/lapios-poweroff`,
+      macos: key => `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${key}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+echo "$USER ALL=(root) NOPASSWD: /sbin/shutdown" | sudo tee /etc/sudoers.d/lapios-poweroff && sudo chmod 440 /etc/sudoers.d/lapios-poweroff`,
+      windows: key => `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Set-Service sshd -StartupType Automatic; Start-Service sshd
+Add-Content -Force -Path "$env:ProgramData\\ssh\\administrators_authorized_keys" -Value '${key}'
+icacls.exe "$env:ProgramData\\ssh\\administrators_authorized_keys" /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F"`,
+    };
+    const SETUP_HINT = {
+      linux: 'Run on the device as the user given above (Remote Login / SSH server must be running):',
+      macos: 'Turn on System Settings → General → Sharing → Remote Login, then run in Terminal as the user given above:',
+      windows: 'Run in PowerShell as administrator on the device (the user must be an administrator):',
+    };
+    const devDialog = async (d) => {
+      const off = (d && d.off) || { method: 'none', os: 'windows', user: '', port: 22 };
+      const body = h(`<div>
+        <div class="field"><label>Name</label><input class="input" name="name" placeholder="pl. Asztali PC" maxlength="40"></div>
+        <div class="field"><label>IP address or host name</label><div class="row"><input class="input grow" name="host" placeholder="192.168.0.50"><button class="btn" type="button" data-look>${icon('search', 'sm')} Find MAC</button></div>
+          <div class="hint">Needed for the on/off state and for shutting down. Give the device a fixed address in the router.</div></div>
+        <div class="field"><label>MAC address</label><input class="input mono" name="mac" placeholder="AA:BB:CC:DD:EE:FF"></div>
+        <div class="field"><label>Broadcast address (optional)</label><input class="input mono" name="broadcast" placeholder="192.168.0.255"><div class="hint">Empty: sent on every local network.</div></div>
+        <div class="field"><label>Shutting down</label><select class="input" name="method"><option value="none">Not set up (only switching on)</option><option value="ssh">Over SSH with the LapiOS key</option></select></div>
+        <div data-ssh>
+          <div class="row"><div class="field grow"><label>Operating system</label><select class="input" name="os"><option value="windows">Windows</option><option value="linux">Linux</option><option value="macos">macOS</option></select></div>
+            <div class="field grow"><label>User on the device</label><input class="input" name="user" placeholder="pl. lapi" autocomplete="off"></div>
+            <div class="field" style="width:90px"><label>SSH port</label><input class="input" name="port" type="number" min="1" max="65535"></div></div>
+          <div class="field"><label data-hint></label><pre class="pre tiny" data-cmd style="white-space:pre-wrap;word-break:break-all;max-height:160px"></pre>
+            <div class="row"><button class="btn sm" type="button" data-copy>${icon('copy', 'sm')} Copy</button>${d ? `<button class="btn sm" type="button" data-test>${icon('check', 'sm')} Test connection</button><button class="btn ghost sm" type="button" data-forget>Forget host key</button>` : ''}</div>
+            <div class="hint">Save first, then test. LapiOS stores no password; only this key can shut the device down.</div></div>
+        </div></div>`);
+      const f = n => $(`[name="${n}"]`, body);
+      f('name').value = d ? d.name : '';
+      f('host').value = d ? d.host : '';
+      f('mac').value = d ? d.mac : '';
+      f('broadcast').value = d ? d.broadcast : '';
+      f('method').value = off.method;
+      f('os').value = off.os || 'windows';
+      f('user').value = off.user || '';
+      f('port').value = off.port || 22;
+      const sync = async () => {
+        const ssh = f('method').value === 'ssh';
+        $('[data-ssh]', body).style.display = ssh ? '' : 'none';
+        if (!ssh) return;
+        if (!devKey) {
+          try { devKey = (await GET('/api/net/devices/key')).key; } catch (e) { toastErr(e); return; }
+        }
+        $('[data-hint]', body).textContent = SETUP_HINT[f('os').value];
+        $('[data-cmd]', body).textContent = SETUP[f('os').value](devKey);
+      };
+      f('method').onchange = sync;
+      f('os').onchange = sync;
+      sync();
+      $('[data-copy]', body).onclick = async () => {
+        const t = $('[data-cmd]', body).textContent;
+        try { await navigator.clipboard.writeText(t); toast('Copied to clipboard.', 'info'); } catch (e) { promptDlg('Copy', 'Copy:', t, { ok: 'OK' }); }
+      };
+      $('[data-look]', body).onclick = async e => {
+        const btn = e.currentTarget;
+        btn.classList.add('loading');
+        try { f('mac').value = (await POST('/api/net/devices/lookup', { host: f('host').value.trim() })).mac; } catch (err) { toastErr(err); } finally { btn.classList.remove('loading'); }
+      };
+      if (d) {
+        $('[data-test]', body).onclick = async e => {
+          const btn = e.currentTarget;
+          btn.classList.add('loading');
+          try { await POST(`/api/net/devices/${d.id}/test`); toast('Connection OK – the device can be shut down.'); } catch (err) { toastErr(err); } finally { btn.classList.remove('loading'); }
+        };
+        $('[data-forget]', body).onclick = async () => {
+          try { await POST(`/api/net/devices/${d.id}/forget-hostkey`); toast('Host key forgotten.', 'info'); } catch (err) { toastErr(err); }
+        };
+      }
+      const save = async () => {
+        const data = {
+          name: f('name').value.trim(), host: f('host').value.trim(), mac: f('mac').value.trim(), broadcast: f('broadcast').value.trim(),
+          off: { method: f('method').value, os: f('os').value, user: f('user').value.trim(), port: +f('port').value || 22 },
+        };
+        if (d) await PUT(`/api/net/devices/${d.id}`, data); else await POST('/api/net/devices', data);
+        await loadDevs();
+        loadStatus(true);
+      };
+      await Modal.open({ title: d ? 'Edit device' : 'New device', icon: 'power', body, buttons: [{ label: 'Cancel', value: null }, { label: d ? 'Save' : 'Add', cls: 'primary', action: save }] });
+    };
+    loadDevs();
+    ctx.every(5000, () => loadStatus());
+    $('#w-add', el).onclick = () => devDialog(null);
 
     $('#sp-go', el).onclick = e => this.speedtest(el, e.currentTarget);
   },

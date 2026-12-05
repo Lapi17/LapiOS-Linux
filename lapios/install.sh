@@ -49,20 +49,20 @@ if command -v apt-get >/dev/null; then
   APT_WAIT=(-o DPkg::Lock::Timeout=300)  # wait if something else (e.g. automatic updates) holds the apt lock
   apt-get "${APT_WAIT[@]}" update -qq || warn "The apt-get update command reported an error – continuing."
   apt-get "${APT_WAIT[@]}" install -y -qq python3 python3-venv python3-pip curl ca-certificates util-linux iproute2 \
-    iputils-ping smartmontools e2fsprogs >/dev/null || die "The apt-get install failed."
+    iputils-ping smartmontools e2fsprogs openssh-client >/dev/null || die "The apt-get install failed."
   if ! python3 -c "import ensurepip" >/dev/null 2>&1; then
     PYV="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
     apt-get "${APT_WAIT[@]}" install -y -qq "python${PYV}-venv" >/dev/null || true
   fi
   PKG=apt
 elif command -v dnf >/dev/null; then
-  dnf install -y -q python3 python3-pip curl util-linux iproute iputils smartmontools e2fsprogs >/dev/null || die "A dnf install sikertelen."
+  dnf install -y -q python3 python3-pip curl util-linux iproute iputils smartmontools e2fsprogs openssh-clients >/dev/null || die "A dnf install sikertelen."
   PKG=dnf
 elif command -v pacman >/dev/null; then
-  pacman -Sy --noconfirm --needed python python-pip curl util-linux iproute2 iputils smartmontools e2fsprogs >/dev/null || die "Pacman installation failed."
+  pacman -Sy --noconfirm --needed python python-pip curl util-linux iproute2 iputils smartmontools e2fsprogs openssh >/dev/null || die "Pacman installation failed."
   PKG=pacman
 elif command -v zypper >/dev/null; then
-  zypper --non-interactive install python3 python3-pip curl util-linux iproute2 iputils smartmontools e2fsprogs >/dev/null || die "Zypper installation failed."
+  zypper --non-interactive install python3 python3-pip curl util-linux iproute2 iputils smartmontools e2fsprogs openssh-clients >/dev/null || die "Zypper installation failed."
   PKG=zypper
 else
   warn "Unknown package manager – assuming python3 (with venv) and curl are installed."

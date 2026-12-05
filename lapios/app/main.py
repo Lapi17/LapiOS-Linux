@@ -28,6 +28,7 @@ import pool  # noqa: E402
 import sysinfo  # noqa: E402
 import terminal  # noqa: E402
 import vpn  # noqa: E402
+import wol  # noqa: E402
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -221,7 +222,7 @@ async def generic_handler(_request, exc):
     return JSONResponse({"detail": "Internal error: %s" % exc}, status_code=500)
 
 
-for module in (accounts, sysinfo, files, dock, csettings, vpn, terminal, admin, storage, pool, firewall, backup, cloud):
+for module in (accounts, sysinfo, wol, files, dock, csettings, vpn, terminal, admin, storage, pool, firewall, backup, cloud):
     app.include_router(module.router)
 
 app.mount("/", StaticFiles(directory=core.WEB_DIR, html=True), name="web")

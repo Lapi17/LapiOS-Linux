@@ -1005,28 +1005,7 @@ def listening_ports():
         return set()
 
 
-MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-:]{0,252}$")
-
-
-@router.post("/api/net/wol")
-def wake_on_lan(data: dict = Body(...)):
-    mac = str(data.get("mac", "")).strip()
-    if not MAC_RE.match(mac):
-        core.fail("Invalid MAC address (format: AA:BB:CC:DD:EE:FF).")
-    raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
-    packet = b"\xff" * 6 + raw * 16
-    broadcast = str(data.get("broadcast") or "255.255.255.255")
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for port in (9, 7):
-            s.sendto(packet, (broadcast, port))
-    except OSError as e:
-        core.fail("Send error: %s" % e)
-    finally:
-        s.close()
-    return {"ok": True}
 
 
 @router.post("/api/net/ping")

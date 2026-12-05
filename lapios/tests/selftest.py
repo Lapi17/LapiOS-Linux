@@ -676,6 +676,7 @@ def run_api(a, base, fs):
     check("Monitoring ports", lambda: a.req("GET", "/api/net/ports")[0] == 200)
     check("Ping 127.0.0.1", lambda: a.req("POST", "/api/net/ping", {"host": "127.0.0.1"})[1].get("ok"))
     check("Command injection rejected", lambda: a.req("POST", "/api/net/ping", {"host": "-c1;id"})[0] == 400)
+    devices_tests(a)
     check("Speed test download", lambda: len(a.req("GET", "/api/net/speedtest/download?mb=2", raw=True)[1]) == 2 * 1048576)
     check("Upload speed test", lambda: a.req("POST", "/api/net/speedtest/upload", b"x" * 300000)[1]["bytes"] == 300000)
     check("Status check", lambda: len(a.req("GET", "/api/system/diagnostics")[1]["checks"]) > 5)
@@ -913,6 +914,40 @@ def run_api(a, base, fs):
             check("Compose applications", lambda: a.req("GET", "/api/stacks")[0] == 200)
             docker_settings_tests(a, fs)
     check("Logout", lambda: a.req("POST", "/api/auth/logout")[0] == 200 and a.req("GET", "/api/auth/me")[0] == 401)
+
+
+def devices_tests(a):
+    section("Network devices (Wake-on-LAN, shutdown)")
+    base = {"name": "Teszt gép", "mac": "02-00-00-00-00-01", "host": "127.0.0.1", "off": {"method": "none"}}
+    check("Invalid MAC rejected", lambda: a.req("POST", "/api/net/devices", dict(base, mac="02:00:00:00:00"))[0] == 400)
+    check("Invalid SSH user rejected", lambda: a.req("POST", "/api/net/devices", dict(base, off={"method": "ssh", "os": "linux", "user": "x;id"}))[0] == 400)
+    check("Invalid broadcast rejected", lambda: a.req("POST", "/api/net/devices", dict(base, broadcast="1.2.3.4; id"))[0] == 400)
+    check("SSH shutdown needs an address", lambda: a.req("POST", "/api/net/devices", dict(base, host="", off={"method": "ssh", "os": "linux", "user": "lapi"}))[0] == 400)
+    s, d, _ = a.req("POST", "/api/net/devices", base)
+    on = d.get("device", {}) if s == 200 else {}
+    check("Add device (MAC normalised)", lambda: s == 200 and on.get("mac") == "02:00:00:00:00:01")
+    check("Duplicate MAC rejected", lambda: a.req("POST", "/api/net/devices", dict(base, name="Másik"))[0] == 409)
+    s2, d2, _ = a.req("POST", "/api/net/devices", {"name": "Kikapcsolt", "mac": "02:00:00:00:00:02", "host": "192.0.2.1",
+                                                  "off": {"method": "ssh", "os": "windows", "user": "lapi", "port": 22}})
+    off = d2.get("device", {}) if s2 == 200 else {}
+    check("Add device with SSH shutdown", lambda: s2 == 200 and off.get("off", {}).get("os") == "windows")
+    st = {}
+    check("State: running device is on, unreachable is off", lambda: st.update(a.req("GET", "/api/net/devices/status?fresh=1")[1]["status"]) or (
+        st[on["id"]]["state"] == "on" and st[off["id"]]["state"] == "off"))
+    check("Waking a device that is on → refused", lambda: a.req("POST", "/api/net/devices/%s/wake" % on["id"])[0] == 409)
+    check("Shutting down a device that is off → refused", lambda: a.req("POST", "/api/net/devices/%s/shutdown" % off["id"])[0] == 409)
+    check("Shutdown without setup → refused", lambda: a.req("POST", "/api/net/devices/%s/shutdown" % on["id"])[0] == 400)
+    check("Wake a device that is off → starting", lambda: a.req("POST", "/api/net/devices/%s/wake" % off["id"])[1].get("state") == "starting"
+          and a.req("GET", "/api/net/devices/status?fresh=1")[1]["status"][off["id"]]["state"] == "starting")
+    check("LapiOS SSH key", lambda: a.req("GET", "/api/net/devices/key")[1]["key"].startswith("ssh-ed25519 "))
+    check("Edit device", lambda: a.req("PUT", "/api/net/devices/%s" % on["id"], {"name": "Átnevezett"})[1]["device"]["name"] == "Átnevezett")
+    check("Delete devices", lambda: all(a.req("DELETE", "/api/net/devices/%s" % x["id"])[0] == 200 for x in (on, off))
+          and a.req("GET", "/api/net/devices")[1]["devices"] == [])
+    check("Old Wake-on-LAN list no longer in settings", lambda: "wol_devices" not in a.req("GET", "/api/settings")[1].get("settings", a.req("GET", "/api/settings")[1]))
+    check("Dangerous shortcut address rejected", lambda: a.req("PUT", "/api/settings", {"quick_links": [{"name": "x", "url": "javascript://%0aalert(1)"}]})[0] == 400
+          and a.req("PUT", "/api/settings", {"quick_links": [{"name": "Router", "url": "http://192.168.0.1", "icon": "openwrt"}]})[0] == 200
+          and a.req("PUT", "/api/settings", {"quick_links": []})[0] == 200)
+    check("Invalid favourite folder rejected", lambda: a.req("PUT", "/api/settings", {"file_bookmarks": ["relative/path"]})[0] == 400)
 
 
 def security_tests(a, base):

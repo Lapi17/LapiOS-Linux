@@ -346,6 +346,30 @@ def settings_get(request: Request):
     return {"settings": s, "username": user.get("username"), "user": user}
 
 
+LINK_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]{0,19})://", re.I)
+
+
+def _clean_links(links):
+    """Dashboard shortcuts: name, address with a network scheme (no javascript:/data:/file:), optional icon."""
+    if not isinstance(links, list) or len(links) > 200:
+        core.fail("Invalid list.")
+    out = []
+    for item in links:
+        if not isinstance(item, dict):
+            core.fail("Invalid list.")
+        name = str(item.get("name", "")).strip()
+        url = str(item.get("url", "")).strip()
+        ic = str(item.get("icon", "") or "").strip()
+        m = LINK_SCHEME_RE.match(url)
+        if not 0 < len(name) <= 60 or not m or len(url) > 2000 or len(ic) > 500 \
+                or m.group(1).lower() in ("javascript", "data", "vbscript", "file") or any(ord(c) < 32 for c in url + name):
+            core.fail("Invalid shortcut: %s" % (name[:60] or url[:60]))
+        if any(ord(c) < 32 for c in ic):
+            core.fail("Invalid icon: %s" % name[:60])
+        out.append({"name": name, "url": url, "icon": ic})
+    return out
+
+
 @router.put("/api/settings")
 def settings_put(data: dict = Body(...)):
     patch = {}
@@ -376,11 +400,14 @@ def settings_put(data: dict = Body(...)):
         if not isinstance(order, list) or len(order) > 500 or not all(isinstance(x, str) and 0 < len(x) <= 300 for x in order):
             core.fail("Invalid tile order.")
         patch["tile_order"] = list(dict.fromkeys(order))
-    for key in ("quick_links", "file_bookmarks", "wol_devices"):
-        if key in data:
-            if not isinstance(data[key], list) or len(data[key]) > 200:
-                core.fail("Invalid list.")
-            patch[key] = data[key]
+    if "quick_links" in data:
+        patch["quick_links"] = _clean_links(data["quick_links"])
+    if "file_bookmarks" in data:
+        marks = data["file_bookmarks"]
+        if not isinstance(marks, list) or len(marks) > 200 or not all(
+                isinstance(p, str) and 0 < len(p) <= 1000 and p.startswith("/") and "\n" not in p for p in marks):
+            core.fail("Invalid list.")
+        patch["file_bookmarks"] = list(dict.fromkeys(marks))
     if "alerts" in data and isinstance(data["alerts"], dict):
         a = data["alerts"]
         clean = {}
