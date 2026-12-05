@@ -87,7 +87,7 @@ Pages.backups = {
       <label class="check"><input type="checkbox" data-stop> Stop applications for backup (recommended for consistent database backup)</label></div>`);
     $('[data-name]', body).value = v.name;
     $('[data-src]', body).value = v.sources.join('\n');
-    $('[data-lapi]', body).checked = v.include_lapios ?? v.include_novaos;
+    $('[data-lapi]', body).checked = v.include_lapios;
     $('[data-dest]', body).value = v.dest;
     $('[data-sched]', body).value = v.schedule;
     $('[data-time]', body).value = v.time;

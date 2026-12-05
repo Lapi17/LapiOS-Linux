@@ -65,11 +65,15 @@ if [ "$(id -u)" -ne 0 ]; then echo "Run as root:  sudo bash $0"; exit 1; fi
 command -v tar >/dev/null && command -v base64 >/dev/null || { echo "The tar and base64 commands are required."; exit 1; }
 TMP="$(mktemp -d /tmp/lapios-install.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
-LINE="$(awk '/^__NOVAOS_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$0")"
+# Older (NovaOS-era) updaters recognise the installer by this marker:
+: <<'__OLD_MARKER__'
+__NOVAOS_PAYLOAD_BELOW__
+__OLD_MARKER__
+LINE="$(awk '/^__LAPIOS_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$0")"
 tail -n +"$LINE" "$0" | base64 -d | tar -xzf - -C "$TMP" || { echo "The installer is corrupted (incomplete download or copy?)."; exit 1; }
 bash "$TMP/lapios/install.sh" "$@"
 exit $?
-__NOVAOS_PAYLOAD_BELOW__
+__LAPIOS_PAYLOAD_BELOW__
 """ % {"v": VERSION}
     inst = os.path.join(DIST, "lapios-installer.sh")
     with open(inst, "w", encoding="utf-8", newline="\n") as f:

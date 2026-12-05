@@ -654,7 +654,7 @@ def _installer_info(path):
         with open(path, "rb") as f:
             data = f.read()
         head = data[:600]
-        if not head.startswith(b"#!/usr/bin/env bash") or b"\n__NOVAOS_PAYLOAD_BELOW__\n" not in data:
+        if not head.startswith(b"#!/usr/bin/env bash") or b"\n__LAPIOS_PAYLOAD_BELOW__\n" not in data:
             return None
         m = re.search(rb"# LapiOS ([0-9][0-9A-Za-z.\-]*)", head)
         return {"path": path, "version": m.group(1).decode() if m else "?", "size": st.st_size, "mtime": st.st_mtime,

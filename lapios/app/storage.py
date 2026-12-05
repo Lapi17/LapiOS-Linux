@@ -15,7 +15,7 @@ router = APIRouter()
 NO_MOUNT_FS = {"swap", "LVM2_member", "linux_raid_member", "crypto_LUKS", "zfs_member", "bcache", ""}
 NO_UNIX_PERM_FS = {"vfat", "exfat", "ntfs", "ntfs3", "fuseblk"}
 FSTAB = "/etc/fstab"
-FSTAB_TAG = "# novaos"
+FSTAB_TAG = "# lapios"
 
 
 def _bool(v):
@@ -494,7 +494,7 @@ def format_disk(data: dict = Body(...)):
 
 # ----------------------------------------------------------------- Samba
 
-SAMBA_INCLUDE = "/etc/samba/novaos.conf"
+SAMBA_INCLUDE = "/etc/samba/lapios.conf"
 SMB_CONF = "/etc/samba/smb.conf"
 SHARE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,30}$")
 

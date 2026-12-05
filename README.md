@@ -52,7 +52,7 @@ Commands include `status`, `logs`, `restart`, `reset-password`, `disable-2fa`, `
 python3 lapios/tests/selftest.py
 ```
 
-Some on-disk identifiers keep the project's former name (`novaos-local` images, `x-novaos-vpn`, `.novaos-trash`), so existing installations keep working.
+Installations made under the project's former name (NovaOS) are renamed automatically by the installer (service, folders, images, shares, backups).
 
 ## Security
 

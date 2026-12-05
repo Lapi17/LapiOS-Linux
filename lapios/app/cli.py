@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-SERVICE = "novaos" if os.path.exists("/etc/systemd/system/novaos.service") else "lapios"  # former project name
+SERVICE = "lapios"
 UNIT = "/etc/systemd/system/%s.service" % SERVICE
 APP = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(APP)

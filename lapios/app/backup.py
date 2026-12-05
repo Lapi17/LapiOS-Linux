@@ -37,7 +37,7 @@ def _slug(name):
 
 
 def prefix(b):
-    return "novaos-%s-" % _slug(b["name"])
+    return "lapios-%s-" % _slug(b["name"])
 
 
 def archives(b):
@@ -64,7 +64,7 @@ def _clean(data, existing=None):
     if not NAME_RE.match(name):
         core.fail("Name 1-40 characters (letter, number, space, . _ -).")
     sources = [os.path.normpath(str(s).strip()) for s in data.get("sources", b.get("sources", [])) if str(s).strip()]
-    include = bool(data.get("include_lapios", b.get("include_lapios", b.get("include_novaos", True))))
+    include = bool(data.get("include_lapios", b.get("include_lapios", True)))
     if not sources and not include:
         core.fail("Specify at least one folder to save.")
     for s in sources:
@@ -258,7 +258,7 @@ def _walk_files(src, excludes):
         return
     for root, dirs, fnames in os.walk(src):
         dirs[:] = [d for d in dirs if not any(os.path.join(root, d) == e or os.path.join(root, d).startswith(e + os.sep)
-                                              for e in excludes) and d != ".novaos-trash"]
+                                              for e in excludes) and d != ".lapios-trash"]
         yield root
         for f in fnames:
             yield os.path.join(root, f)
@@ -269,7 +269,7 @@ def run_backup(b, job):
     dest = b["dest"]
     os.makedirs(dest, exist_ok=True)
     sources = list(b["sources"])
-    if b.get("include_lapios", b.get("include_novaos")):
+    if b.get("include_lapios"):
         sources.append(core.DATA_DIR)
     excludes = [os.path.normpath(dest), os.path.normpath(os.path.join(core.DATA_DIR, "trash"))]
     total = sum(files._tree_size(s) for s in sources) or 1

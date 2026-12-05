@@ -134,7 +134,7 @@ def names(svc):
 
 def vpn_dir(src, svc):
     base = src.get("workdir") if src.get("workdir") and os.path.isdir(src["workdir"]) else os.path.dirname(src["files"][0])
-    return os.path.join(base, ".novaos-vpn", svc)
+    return os.path.join(base, ".lapios-vpn", svc)
 
 
 def _env_value(svc, key):
@@ -457,7 +457,7 @@ def vpn_disable(cid: str, data: dict = Body(None)):
         return True
 
     def cleanup(ok):
-        if ok and d and os.path.basename(os.path.dirname(d)) == ".novaos-vpn":
+        if ok and d and os.path.basename(os.path.dirname(d)) == ".lapios-vpn":
             shutil.rmtree(d, ignore_errors=True)
 
     job = _apply(cur, src, path, _dump(compose), "VPN disabled: %s" % app_cname, helpers + [app_cname], after, cleanup)

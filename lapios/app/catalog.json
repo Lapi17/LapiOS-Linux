@@ -2659,7 +2659,7 @@
       "compose": [
         "services:",
         "  grass:",
-        "    image: novaos-local/grass:latest",
+        "    image: lapios-local/grass:latest",
         "    build: ./build",
         "    container_name: {{NAME}}",
         "    restart: unless-stopped",

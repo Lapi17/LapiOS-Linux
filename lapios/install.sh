@@ -10,8 +10,6 @@ set -euo pipefail
 APP_DIR=/opt/lapios
 DATA_DIR=/var/lib/lapios
 SERVICE=lapios
-# Systems installed under the project's former name keep their paths and service name
-if [ -f /etc/systemd/system/novaos.service ]; then APP_DIR=/opt/novaos; DATA_DIR=/var/lib/novaos; SERVICE=novaos; fi
 UNIT=/etc/systemd/system/$SERVICE.service
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -28,7 +26,10 @@ command -v systemctl >/dev/null || die "The installer requires systemd."
 
 # Update will keep the previous port if no other is specified
 PREV_PORT=""
-if [ -f "$UNIT" ]; then PREV_PORT="$(sed -n 's/^Environment=\(LAPIOS\|NOVAOS\)_PORT=\([0-9]*\)$/\2/p' "$UNIT" | head -n1)"; fi
+if [ -f "$UNIT" ]; then PREV_PORT="$(sed -n 's/^Environment=LAPIOS_PORT=\([0-9]*\)$/\1/p' "$UNIT" | head -n1)"; fi
+if [ -z "$PREV_PORT" ] && [ -f /etc/systemd/system/novaos.service ]; then  # installed under the former name
+  PREV_PORT="$(sed -n 's/^Environment=\(LAPIOS\|NOVAOS\)_PORT=\([0-9]*\)$/\2/p' /etc/systemd/system/novaos.service | head -n1)"
+fi
 if [ -f /etc/systemd/system/homepanel.service ]; then
   OLD="$(sed -n 's/^Environment=HOMEPANEL_PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/homepanel.service | head -n1)"
   PREV_PORT="${PREV_PORT:-$OLD}"
@@ -82,16 +83,103 @@ if [ -f /etc/systemd/system/homepanel.service ] || [ -d /opt/homepanel ] || [ -d
     ok "Settings, Account & Installed Applications"
   fi
   if [ -f /etc/samba/homepanel.conf ]; then
-    mv /etc/samba/homepanel.conf /etc/samba/novaos.conf
-    sed -i 's#/etc/samba/homepanel.conf#/etc/samba/novaos.conf#' /etc/samba/smb.conf 2>/dev/null || true
+    mv /etc/samba/homepanel.conf /etc/samba/lapios.conf
+    sed -i 's#/etc/samba/homepanel.conf#/etc/samba/lapios.conf#' /etc/samba/smb.conf 2>/dev/null || true
     ok "Samba shares mounted"
   fi
   if grep -q '# homepanel$' /etc/fstab 2>/dev/null; then
-    cp /etc/fstab /etc/fstab.pre-novaos.bak
-    sed -i 's/# homepanel$/# novaos/' /etc/fstab
+    cp /etc/fstab /etc/fstab.pre-lapios.bak
+    sed -i 's/# homepanel$/# lapios/' /etc/fstab
     ok "Automatic mounts imported"
   fi
   rm -rf /opt/homepanel
+fi
+
+# Switching from the former name (NovaOS): service, folders, units, shares, trash, images, backups
+if [ -f /etc/systemd/system/novaos.service ] || { [ -d /opt/novaos ] && [ ! -L /opt/novaos ]; } || { [ -d /var/lib/novaos ] && [ ! -L /var/lib/novaos ]; }; then
+  step "Renaming NovaOS to LapiOS"
+  systemctl disable --now novaos >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/novaos.service /usr/local/bin/novaos
+  if [ -d /opt/novaos ] && [ ! -L /opt/novaos ] && [ ! -e "$APP_DIR" ]; then mv /opt/novaos "$APP_DIR"; fi
+  if [ -d /var/lib/novaos ] && [ ! -L /var/lib/novaos ] && [ ! -e "$DATA_DIR" ]; then
+    mv /var/lib/novaos "$DATA_DIR"
+    ln -s "$DATA_DIR" /var/lib/novaos  # existing containers may refer to the old path
+  fi
+  if [ -L /var/lib/homepanel ]; then ln -sfn "$DATA_DIR" /var/lib/homepanel; fi
+  ok "Program, settings and installed applications: $APP_DIR, $DATA_DIR"
+  # Drive pools and cloud storage units (the running mounts stay; the new names take effect at the next start)
+  for u in /etc/systemd/system/novaos-pool-*.service /etc/systemd/system/novaos-cloud-*.service; do
+    [ -e "$u" ] || continue
+    n="$(basename "$u")"; new="/etc/systemd/system/lapios-${n#novaos-}"
+    was=0; systemctl is-enabled --quiet "$n" 2>/dev/null && was=1
+    systemctl disable "$n" >/dev/null 2>&1 || true
+    sed -e 's#/var/lib/novaos#/var/lib/lapios#g; s#novaos-#lapios-#g; s#NovaOS#LapiOS#g' "$u" > "$new"
+    rm -f "$u"
+    if [ "$was" = "1" ]; then systemctl daemon-reload; systemctl enable "$(basename "$new")" >/dev/null 2>&1 || true; fi
+    ok "$n -> $(basename "$new")"
+  done
+  systemctl daemon-reload
+  rm -rf /var/cache/novaos-rclone
+  if [ -f "$DATA_DIR/rclone.conf" ]; then sed -i 's/^novaos_path = /lapios_path = /' "$DATA_DIR/rclone.conf"; fi
+  if [ -f /etc/samba/novaos.conf ]; then
+    mv /etc/samba/novaos.conf /etc/samba/lapios.conf
+    sed -i 's#/etc/samba/novaos.conf#/etc/samba/lapios.conf#' /etc/samba/smb.conf 2>/dev/null || true
+    systemctl reload smbd >/dev/null 2>&1 || systemctl reload smb >/dev/null 2>&1 || true
+    ok "Samba shares: /etc/samba/lapios.conf"
+  fi
+  if grep -q '# novaos$' /etc/fstab 2>/dev/null; then
+    cp /etc/fstab /etc/fstab.pre-lapios.bak
+    sed -i 's/# novaos$/# lapios/' /etc/fstab
+    ok "Automatic mounts (/etc/fstab)"
+  fi
+  # Trash folders on every mounted file system
+  for mp in $(findmnt -rn -o TARGET 2>/dev/null) "$DATA_DIR"; do
+    if [ -d "$mp/.novaos-trash" ] && [ ! -e "$mp/.lapios-trash" ]; then mv "$mp/.novaos-trash" "$mp/.lapios-trash" && ok "Trash: $mp" || true; fi
+  done
+  # Locally built images, app metadata, per-app VPN settings in compose folders
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^novaos-local/' || true); do
+      docker tag "$img" "lapios-local/${img#novaos-local/}" && docker rmi "$img" >/dev/null && ok "Image: lapios-local/${img#novaos-local/}" || warn "Image could not be renamed: $img"
+    done
+    DIRS="$(docker ps -a --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u || true)"
+  else
+    DIRS=""
+  fi
+  for d in "$DATA_DIR"/apps/* $DIRS; do
+    [ -d "$d" ] || continue
+    if [ -f "$d/novaos.json" ] && [ ! -e "$d/lapios.json" ]; then mv "$d/novaos.json" "$d/lapios.json"; fi
+    if [ -d "$d/.novaos-vpn" ] && [ ! -e "$d/.lapios-vpn" ]; then mv "$d/.novaos-vpn" "$d/.lapios-vpn"; fi
+    for f in "$d"/docker-compose.yml "$d"/docker-compose.yaml "$d"/compose.yml "$d"/compose.yaml; do
+      if [ -f "$f" ] && grep -q 'novaos' "$f"; then
+        sed -i 's#novaos-local/#lapios-local/#g; s#\.novaos-vpn/#.lapios-vpn/#g; s#x-novaos-vpn#x-lapios-vpn#g' "$f" && ok "Compose: $f"
+      fi
+    done
+  done
+  # Backups: setting name and the archive names (so they are listed and rotated)
+  if [ -f "$DATA_DIR/config.json" ]; then
+    python3 - "$DATA_DIR/config.json" <<'PYEOF' || warn "Backup settings could not be converted."
+import json, os, re, sys
+p = sys.argv[1]
+with open(p, encoding="utf-8") as f:
+    cfg = json.load(f)
+changed = False
+for b in cfg.get("backups") or []:
+    if "include_novaos" in b:
+        b["include_lapios"] = b.pop("include_novaos", True)
+        changed = True
+    dest = b.get("dest")
+    if dest and os.path.isdir(dest):
+        for n in os.listdir(dest):
+            if re.match(r"^novaos-.*\.tar\.gz(\.part)?$", n) and not os.path.exists(os.path.join(dest, "lapios-" + n[7:])):
+                os.rename(os.path.join(dest, n), os.path.join(dest, "lapios-" + n[7:]))
+if changed:
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    os.chmod(p + ".tmp", 0o600)
+    os.replace(p + ".tmp", p)
+PYEOF
+    ok "Backups"
+  fi
 fi
 
 # port check

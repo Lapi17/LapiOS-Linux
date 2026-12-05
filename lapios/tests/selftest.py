@@ -373,7 +373,7 @@ def unit_tests(tmp):
         grass = [a for a in apps if a["id"] == "grass"]
         assert grass and grass[0]["publisher"] == "built", "grass"
         assert all(dock.image_publisher(b) for b in dock.build_base_images(grass[0]))
-        fake = {"compose": ["    image: novaos-local/valami:latest"], "build": "nincs-ilyen", "build_source": "x"}
+        fake = {"compose": ["    image: lapios-local/valami:latest"], "build": "nincs-ilyen", "build_source": "x"}
         assert dock.app_publisher(fake) is None
         assert dock.app_publisher(dict(grass[0], build_source="")) is None
         return True
@@ -1040,11 +1040,11 @@ def cloud_tests(a, fs):
         check("Unmount", lambda: a.req("POST", "/api/cloud/%s/unmount" % name)[0] == 200 and not os.path.ismount(mp))
         check("Remount", lambda: a.req("POST", "/api/cloud/%s/mount" % name)[0] == 200 and os.path.ismount(mp))
         check("Uninstall (service and settings also)", lambda: a.req("DELETE", "/api/cloud/" + name)[0] == 200
-              and not os.path.exists("/etc/systemd/system/novaos-cloud-%s.service" % name) and not os.path.ismount(mp)
+              and not os.path.exists("/etc/systemd/system/lapios-cloud-%s.service" % name) and not os.path.ismount(mp)
               and not any(r["name"] == name for r in a.req("GET", "/api/cloud")[1]["remotes"])
               and os.path.isfile(os.path.join(srv_dir, "felhő.txt")))
     finally:
-        if os.path.exists("/etc/systemd/system/novaos-cloud-%s.service" % name):
+        if os.path.exists("/etc/systemd/system/lapios-cloud-%s.service" % name):
             a.req("DELETE", "/api/cloud/" + name)
         srv.terminate()
         try:

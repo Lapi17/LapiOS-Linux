@@ -447,7 +447,7 @@ def find_compose(d):
 
 
 def read_meta(d):
-    for fn in ("novaos.json", "homepanel.json"):  # homepanel.json may have remained from version 1.x
+    for fn in ("lapios.json", "homepanel.json"):  # homepanel.json may have remained from version 1.x
         try:
             with open(os.path.join(d, fn), encoding="utf-8") as f:
                 return json.load(f)
@@ -457,7 +457,7 @@ def read_meta(d):
 
 
 def write_meta(d, meta):
-    with open(os.path.join(d, "novaos.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(d, "lapios.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2, ensure_ascii=False)
     old = os.path.join(d, "homepanel.json")
     if os.path.exists(old):
@@ -752,7 +752,7 @@ TRUSTED_PUBLISHERS = {
 PUBLISHER_LABELS = {"official": "Hivatalos", "linuxserver": "LinuxServer.io", "docker": "Docker Official",
                     "community": "Community", "built": "Local build"}
 BUILDS_DIR = os.path.join(core.APP_DIR, "builds")
-LOCAL_IMAGE = "novaos-local/"  # LapiOS images built on the server have the prefix image-
+LOCAL_IMAGE = "lapios-local/"  # LapiOS images built on the server have the prefix image-
 
 
 def build_dir(app):

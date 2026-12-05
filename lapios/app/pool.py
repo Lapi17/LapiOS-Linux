@@ -1,7 +1,7 @@
 """MergeFS (mergerfs): Combines multiple disks as a single shared folder, without formatting. Files remain on their
 original disks (each disk remains readable individually); the merged folder shows the contents of the disks
 together, and new files are written to one of the disks according to the chosen rules. If a disk fails, only the
-files on it are lost. Each merge is a "novaos-pool-<name>" systemd service: it waits for the disks to be ready
+files on it are lost. Each merge is a "lapios-pool-<name>" systemd service: it waits for the disks to be ready
 upon startup (without mergerfs writing to empty mount folders – the root disk –), and starts before Docker, so
 that applications can already see the ready folder."""
 import os
@@ -16,7 +16,7 @@ import storage
 
 router = APIRouter()
 
-UNIT_PREFIX = "novaos-pool-"
+UNIT_PREFIX = "lapios-pool-"
 UNIT_DIR = "/etc/systemd/system"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,200}$")  # The : is a mergerfs mount point, spaces are prohibited due to systemd

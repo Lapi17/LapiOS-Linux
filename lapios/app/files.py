@@ -29,7 +29,7 @@ PROTECTED = {"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/
              "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/usr", "/var", "/mnt", "/media", "/tmp",
              "/usr/bin", "/usr/lib", "/usr/sbin", "/usr/local", "/var/lib", "/var/log", "/DATA",
              os.path.normpath(core.DATA_DIR), os.path.normpath(core.BASE_DIR)}
-TRASH_NAME = ".novaos-trash"
+TRASH_NAME = ".lapios-trash"
 
 mimetypes.add_type("text/markdown", ".md")
 mimetypes.add_type("text/plain", ".log")
