@@ -38,6 +38,14 @@ SKIP_FS = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup"
            "fuse.rclone"}  # cloud storage: a size query would be a network call
 
 
+def _safe(fn, default):
+    """psutil call that may be unavailable on a platform (e.g. counters disabled on Windows) - never breaks a page."""
+    try:
+        return fn()
+    except Exception:
+        return default
+
+
 def cpu_temperature():
     try:
         temps = psutil.sensors_temperatures()
@@ -98,8 +106,8 @@ class Collector(threading.Thread):
             print("Backup failed:", e)
 
     def run(self):
-        psutil.cpu_percent(None)
-        psutil.cpu_percent(None, percpu=True)
+        _safe(lambda: psutil.cpu_percent(None), None)
+        _safe(lambda: psutil.cpu_percent(None, percpu=True), None)
         last_save = time.time()
         while True:
             try:
@@ -159,11 +167,11 @@ class Collector(threading.Thread):
 
     def sample(self):
         now = time.time()
-        cpu = psutil.cpu_percent(None)
-        cores = psutil.cpu_percent(None, percpu=True)
+        cpu = _safe(lambda: psutil.cpu_percent(None), 0.0)
+        cores = _safe(lambda: psutil.cpu_percent(None, percpu=True), [])
         vm = psutil.virtual_memory()
-        sw = psutil.swap_memory()
-        nets = psutil.net_io_counters(pernic=True)
+        sw = _safe(psutil.swap_memory, None)
+        nets = _safe(lambda: psutil.net_io_counters(pernic=True), {}) or {}
         disk = self._disk_counters()
         # Reading sensors affects many sysfs files – refresh every 10 seconds
         if now - getattr(self, "_temp_t", 0) >= 10:
@@ -194,7 +202,7 @@ class Collector(threading.Thread):
         point = {
             "t": round(now, 1), "cpu": round(cpu, 1),
             "mem": round((vm.total - vm.available) / vm.total * 100, 1) if vm.total else 0,
-            "swap": round(sw.percent, 1), "rx": round(rx), "tx": round(tx),
+            "swap": round(sw.percent, 1) if sw else 0, "rx": round(rx), "tx": round(tx),
             "dr": round(dr), "dw": round(dw), "temp": temp, "load": load1,
         }
         gpu = self._gpu() if self.has_nvidia else None
@@ -478,7 +486,9 @@ def static_info():
     if _static:
         return _static
     os_name = platform.system() + " " + platform.release()
-    for line in _read("/etc/os-release").splitlines():
+    if core.IS_WINDOWS:
+        os_name = "Windows %s (build %s)" % (platform.release(), platform.version())
+    for line in (_read("/etc/os-release") if core.IS_LINUX else "").splitlines():
         if line.startswith("PRETTY_NAME="):
             os_name = line.split("=", 1)[1].strip().strip('"')
     cpu_model = ""
@@ -535,7 +545,7 @@ def disks_summary():
     if time.time() - _disk_cache["t"] < 10:
         return _disk_cache["data"]
     out, seen = [], set()
-    for p in psutil.disk_partitions(all=False):
+    for p in _safe(lambda: psutil.disk_partitions(all=False), []):
         if not p.fstype or p.fstype in SKIP_FS:
             continue
         mp = p.mountpoint
@@ -552,7 +562,8 @@ def disks_summary():
         seen.add(p.device)
         out.append({"device": p.device, "mountpoint": mp, "fstype": p.fstype, "total": u.total,
                     "used": u.used, "free": u.free, "percent": u.percent})
-    out.sort(key=lambda d: (d["mountpoint"] != "/", d["mountpoint"]))
+    system_root = (os.environ.get("SystemDrive", "C:") + "\\") if core.IS_WINDOWS else "/"
+    out.sort(key=lambda d: (d["mountpoint"].upper() != system_root.upper(), d["mountpoint"]))
     _disk_cache.update(t=time.time(), data=out)
     return out
 
@@ -807,7 +818,7 @@ def system_live(top: int = 0, ping: int = 0):
         nics = dict(collector.nics)
         gpu = collector.gpu
     vm = psutil.virtual_memory()
-    sw = psutil.swap_memory()
+    sw = _safe(psutil.swap_memory, None)
     try:
         load = [round(x, 2) for x in os.getloadavg()]
     except (OSError, AttributeError):
@@ -826,7 +837,7 @@ def system_live(top: int = 0, ping: int = 0):
         "mem": {"total": vm.total, "available": vm.available, "used": vm.total - vm.available,
                 "cached": getattr(vm, "cached", 0), "buffers": getattr(vm, "buffers", 0),
                 "percent": point.get("mem", vm.percent)},
-        "swap": {"total": sw.total, "used": sw.used, "percent": sw.percent},
+        "swap": {"total": sw.total, "used": sw.used, "percent": sw.percent} if sw else {"total": 0, "used": 0, "percent": 0},
         "disks": disks_summary(),
         "nics": nics,
         "load": load,
@@ -908,7 +919,33 @@ def process_signal(pid: int, data: dict = Body(...)):
 
 # network
 
+_win_net = {"t": 0, "gw": None, "dns": []}
+
+
+def _windows_net():
+    """Default gateway and DNS servers on Windows (PowerShell NetTCPIP / DnsClient modules), cached for a minute."""
+    if time.time() - _win_net["t"] < 60:
+        return _win_net
+    script = ("$g = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | "
+              "Select-Object -First 1 -ExpandProperty NextHop; "
+              "$d = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+              "ForEach-Object { $_.ServerAddresses }; Write-Output (\"GW=\" + $g); $d | Sort-Object -Unique | "
+              "ForEach-Object { Write-Output (\"DNS=\" + $_) }")
+    code, out, _e = core.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=20)
+    gw, dns = None, []
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("GW=") and len(line) > 3:
+            gw = line[3:]
+        elif line.startswith("DNS=") and line[4:] not in dns:
+            dns.append(line[4:])
+    _win_net.update(t=time.time(), gw=gw, dns=dns)
+    return _win_net
+
+
 def default_gateway():
+    if core.IS_WINDOWS:
+        return _windows_net()["gw"]
     for line in _read("/proc/net/route").splitlines()[1:]:
         parts = line.split()
         if len(parts) > 2 and parts[1] == "00000000":
@@ -920,6 +957,8 @@ def default_gateway():
 
 
 def dns_servers():
+    if core.IS_WINDOWS:
+        return list(_windows_net()["dns"])
     out = []
     for line in _read("/etc/resolv.conf").splitlines():
         parts = line.split()
@@ -930,9 +969,9 @@ def dns_servers():
 
 @router.get("/api/net/interfaces")
 def net_interfaces():
-    addrs = psutil.net_if_addrs()
-    stats = psutil.net_if_stats()
-    io = psutil.net_io_counters(pernic=True)
+    addrs = _safe(psutil.net_if_addrs, {})
+    stats = _safe(psutil.net_if_stats, {})
+    io = _safe(lambda: psutil.net_io_counters(pernic=True), {}) or {}
     with collector.lock:
         rates = dict(collector.nics)
     af_link = getattr(psutil, "AF_LINK", -1)
@@ -965,6 +1004,8 @@ def net_ports():
         conns = psutil.net_connections(kind="inet")
     except psutil.AccessDenied:
         core.fail("To retrieve the port list, root privileges are required.", 403)
+    except Exception as e:
+        core.fail("The port list is not available: %s" % e)
     names = {}
     for c in conns:
         is_tcp = c.type == socket.SOCK_STREAM
@@ -1018,7 +1059,8 @@ def ping(data: dict = Body(...)):
     else:
         cmd = ["ping", "-n", "4", host]
     code, out, err = core.run(cmd, timeout=25)
-    return {"ok": code == 0, "output": (out + err).strip()}
+    ok = code == 0 and (not core.IS_WINDOWS or "ttl=" in out.lower())  # Windows: "unreachable" also exits with 0
+    return {"ok": ok, "output": (out + err).strip()}
 
 
 @router.post("/api/net/traceroute")
@@ -1026,13 +1068,15 @@ def traceroute(data: dict = Body(...)):
     host = str(data.get("host", "")).strip()
     if not HOST_RE.match(host):
         core.fail("Invalid address.")
-    if core.which("traceroute"):
+    if core.IS_WINDOWS:
+        cmd = ["tracert", "-d", "-h", "20", "-w", "2000", host]
+    elif core.which("traceroute"):
         cmd = ["traceroute", "-w", "2", "-q", "1", "-m", "20", host]
     elif core.which("tracepath"):
         cmd = ["tracepath", "-m", "20", host]
     else:
         core.fail("Neither traceroute nor tracepath is installed.")
-    code, out, err = core.run(cmd, timeout=60)
+    code, out, err = core.run(cmd, timeout=90)
     return {"ok": code == 0, "output": (out + err).strip()}
 
 

@@ -38,7 +38,7 @@ Pages.settings = {
         <div class="row"><div class="field grow"><label>New password</label><input class="input" type="password" id="ac-new" autocomplete="new-password" placeholder="min. 8 karakter"></div>
           <div class="field grow"><label>Repeat new password</label><input class="input" type="password" id="ac-new2" autocomplete="new-password"></div></div>
         <button class="btn primary" id="ac-save">${icon('check', 'sm')} Save</button>
-        <div class="tiny muted mt">Password change will be invalidated on other devices. Forgotten password: on the server <span class="mono">sudo lapios reset-password</span></div></div></div>
+        <div class="tiny muted mt">Password change will be invalidated on other devices. Forgotten password: on the server <span class="mono">${isWindows() ? 'lapios' : 'sudo lapios'} reset-password</span></div></div></div>
       <div class="card"><div class="card-h"><h3>${icon('shield')} Two-Factor Authentication (2FA)</h3>
         <span class="badge ${me.totp ? 'ok' : 'warn'}" style="margin-left:auto">${me.totp ? 'On' : 'Off'}</span></div><div class="card-b" id="tf-box"></div></div>
     </div>
@@ -89,7 +89,7 @@ Pages.settings = {
       box.innerHTML = `<p class="small" style="margin-top:0">To log in, in addition to your password, you also need the 6-digit code from the phone authentication app.</p>
         <div class="field"><label>To shut down, enter your password</label><input class="input" type="password" id="tf-pw" autocomplete="current-password"></div>
         <button class="btn danger" id="tf-off">Two-factor authentication disabled</button>
-        <div class="tiny muted mt">In case of lost phone, on the server: <span class="mono">sudo lapios disable-2fa ${esc(me.username)}</span></div>`;
+        <div class="tiny muted mt">In case of lost phone, on the server: <span class="mono">${isWindows() ? 'lapios' : 'sudo lapios'} disable-2fa ${esc(me.username)}</span></div>`;
       $('#tf-off', box).onclick = async () => {
         try { await POST('/api/auth/totp/disable', { password: $('#tf-pw', box).value }); toast('Two-factor authentication is disabled.', 'warn'); Router.reload(); } catch (e) { toastErr(e); }
       };
@@ -328,10 +328,10 @@ Pages.settings = {
     const info = State.info || {};
     body.innerHTML = `<div class="card" style="max-width:820px"><div class="card-b">
       <div class="row mb"><div class="logo-mark" style="width:54px;height:54px;border-radius:15px">${LOGO_SVG}</div>
-        <div><h2 style="margin:0">LapiOS ${esc(info.version || '')}</h2><div class="muted small">Dark theme interface for home Linux servers</div></div></div>
-      <dl class="kv small"><dt>Machine</dt><dd>${esc(info.hostname || '')} · ${esc(info.os || '')}</dd><dt>Data location</dt><dd class="mono">/var/lib/lapios</dd>
-      <dt>Program location</dt><dd class="mono">/opt/lapios</dd><dt>Log</dt><dd class="mono">sudo lapios logs -f</dd></dl>
+        <div><h2 style="margin:0">LapiOS ${esc(info.version || '')}</h2><div class="muted small">${isWindows() ? 'Dark theme interface for home servers – Windows edition' : 'Dark theme interface for home Linux servers'}</div></div></div>
+      <dl class="kv small"><dt>Machine</dt><dd>${esc(info.hostname || '')} · ${esc(info.os || '')}</dd><dt>Data location</dt><dd class="mono">${isWindows() ? 'C:\\ProgramData\\LapiOS' : '/var/lib/lapios'}</dd>
+      <dt>Program location</dt><dd class="mono">${isWindows() ? 'C:\\Program Files\\LapiOS' : '/opt/lapios'}</dd><dt>Log</dt><dd class="mono">${isWindows() ? 'lapios logs' : 'sudo lapios logs -f'}</dd></dl>
       <h2 class="section">${icon('terminal', 'sm')} Hasznos parancsok a szerveren</h2>
-      <pre class="pre">sudo lapios status # status and address</pre></div></div>`;
+      <pre class="pre">${isWindows() ? 'lapios status # status and address (administrator PowerShell)' : 'sudo lapios status # status and address'}</pre></div></div>`;
   },
 };

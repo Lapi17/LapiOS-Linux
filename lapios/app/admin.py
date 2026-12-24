@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 import core
 import sysinfo
 
-router = APIRouter()
+router = APIRouter(route_class=core._path_route_class())
 
 UNIT_RE = re.compile(r"^[A-Za-z0-9@._:\\-]+\.service$")
 SELF_UNIT = os.environ.get("LAPIOS_UNIT", "lapios.service")
@@ -288,8 +288,9 @@ def power(data: dict = Body(...)):
     action = data.get("action")
     if action not in ("reboot", "poweroff"):
         core.fail("Unknown operation.")
-    threading.Thread(target=lambda: (time.sleep(1.5), core.run(["systemctl", action], timeout=30)),
-                     daemon=True).start()
+    cmd = (["shutdown", "/r" if action == "reboot" else "/s", "/t", "5", "/c", "LapiOS"] if core.IS_WINDOWS
+           else ["systemctl", action])
+    threading.Thread(target=lambda: (time.sleep(1.5), core.run(cmd, timeout=30)), daemon=True).start()
     return {"ok": True}
 
 
@@ -405,7 +406,8 @@ def settings_put(data: dict = Body(...)):
     if "file_bookmarks" in data:
         marks = data["file_bookmarks"]
         if not isinstance(marks, list) or len(marks) > 200 or not all(
-                isinstance(p, str) and 0 < len(p) <= 1000 and p.startswith("/") and "\n" not in p for p in marks):
+                isinstance(p, str) and 0 < len(p) <= 1000 and "\n" not in p
+                and (p.startswith("/") or (core.IS_WINDOWS and re.match(r"^[A-Za-z]:[/\\]", p))) for p in marks):
             core.fail("Invalid list.")
         patch["file_bookmarks"] = list(dict.fromkeys(marks))
     if "alerts" in data and isinstance(data["alerts"], dict):
@@ -868,7 +870,7 @@ def diagnostics():
     if core.IS_LINUX:
         add("Root privileges", "ok" if core.is_root() else "err",
             "the service runs as root" if core.is_root() else "not root – many functions will not work",
-            "" if core.is_root() else "sudo systemctl restart lapios")
+            "" if core.is_root() else ("reinstall LapiOS (it runs as SYSTEM)" if core.IS_WINDOWS else "sudo systemctl restart lapios"))
     add("systemd", "ok" if core.which("systemctl") else "warn", "available" if core.which("systemctl") else "not found")
     st = dock.docker_status()
     if not st["installed"]:

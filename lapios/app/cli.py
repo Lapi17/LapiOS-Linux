@@ -1,4 +1,4 @@
-"""LapiOS command-line tool: sudo lapios <command>"""
+"""LapiOS command-line tool: sudo lapios <command> (Windows: lapios <command> as administrator)"""
 import getpass
 import os
 import re
@@ -9,10 +9,14 @@ SERVICE = "lapios"
 UNIT = "/etc/systemd/system/%s.service" % SERVICE
 APP = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(APP)
+WINDOWS = os.name == "nt"
+TASK = "LapiOS"  # Windows: scheduled task that runs LapiOS as SYSTEM at start-up
+SERVICE_JSON = os.path.join(BASE, "lapios-service.json")
+SUDO = "" if WINDOWS else "sudo "
 
 HELP = """LapiOS command-line tool
 
-Usage:  sudo lapios <command>
+Usage:  %(sudo)slapios <command>%(win)s
 
   status              status and access URL
   logs [-f]           log (-f follows it live)
@@ -24,10 +28,21 @@ Usage:  sudo lapios <command>
   selftest            run the full self-test (on an isolated instance)
   version             show the version
   uninstall           remove LapiOS
-"""
+""" % {"sudo": SUDO, "win": "   (in an administrator PowerShell / command prompt)" if WINDOWS else ""}
+
+
+def _win_conf():
+    import json
+    try:
+        with open(SERVICE_JSON, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def unit_env(key, default=None):
+    if WINDOWS:
+        return str(_win_conf().get(key, default)) if _win_conf().get(key) is not None else default
     try:
         with open(UNIT) as f:
             for line in f:
@@ -40,16 +55,39 @@ def unit_env(key, default=None):
 
 
 def need_root():
-    if os.geteuid() != 0:
+    if WINDOWS:
+        import ctypes
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            sys.exit("Run in an administrator PowerShell / command prompt: lapios " + " ".join(sys.argv[1:]))
+    elif os.geteuid() != 0:
         sys.exit("Run as root: sudo lapios " + " ".join(sys.argv[1:]))
 
 
+def _win_task(action):
+    if action == "stop":
+        return subprocess.call(["schtasks", "/End", "/TN", TASK], stdout=subprocess.DEVNULL)
+    if action == "start":
+        return subprocess.call(["schtasks", "/Run", "/TN", TASK], stdout=subprocess.DEVNULL)
+    if action == "restart":
+        _win_task("stop")
+        import time
+        time.sleep(2)
+        return _win_task("start")
+    if action == "is-active":
+        out = subprocess.run(["schtasks", "/Query", "/TN", TASK, "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+        return 0 if "Running" in out or "Fut" in out else 3
+    return 1
+
+
 def systemctl(*args):
+    if WINDOWS:
+        return _win_task(args[0]) if args and args[0] in ("stop", "start", "restart", "is-active") else 0
     return subprocess.call(["systemctl"] + list(args))
 
 
 def load_core():
-    os.environ.setdefault("LAPIOS_DATA", unit_env("LAPIOS_DATA", "/var/lib/%s" % SERVICE))
+    default_data = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "LapiOS") if WINDOWS else "/var/lib/%s" % SERVICE
+    os.environ.setdefault("LAPIOS_DATA", unit_env("LAPIOS_DATA", default_data))
     sys.path.insert(0, APP)
     import core
     return core
@@ -70,7 +108,7 @@ def ask_password():
 def with_service_stopped(fn):
     """The configuration can only be modified while the service is stopped (otherwise it will overwrite the
     memory)."""
-    was_active = subprocess.call(["systemctl", "is-active", "--quiet", "lapios"]) == 0
+    was_active = (_win_task("is-active") if WINDOWS else subprocess.call(["systemctl", "is-active", "--quiet", "lapios"])) == 0
     if was_active:
         systemctl("stop", SERVICE)
     try:
@@ -106,7 +144,7 @@ def cmd_reset_password(args):
 def cmd_disable_2fa(args):
     need_root()
     if not args:
-        sys.exit("Use: sudo lapios disable-2fa USERNAME")
+        sys.exit("Use: %slapios disable-2fa USERNAME" % SUDO)
 
     def go():
         c = load_core()
@@ -143,7 +181,20 @@ def cmd_create_admin(args):
 def cmd_port(args):
     need_root()
     if not args or not args[0].isdigit() or not 1 <= int(args[0]) <= 65535:
-        sys.exit("Use: sudo lapios port 8080")
+        sys.exit("Use: %slapios port 8080" % SUDO)
+    if WINDOWS:
+        import json
+        conf = _win_conf()
+        old = str(conf.get("LAPIOS_PORT", "80"))
+        conf["LAPIOS_PORT"] = int(args[0])
+        with open(SERVICE_JSON, "w", encoding="utf-8") as f:
+            json.dump(conf, f, indent=1)
+        subprocess.call(["netsh", "advfirewall", "firewall", "delete", "rule", "name=LapiOS"], stdout=subprocess.DEVNULL)
+        subprocess.call(["netsh", "advfirewall", "firewall", "add", "rule", "name=LapiOS", "dir=in", "action=allow",
+                         "protocol=TCP", "localport=%s" % args[0], "profile=private,domain"], stdout=subprocess.DEVNULL)
+        _win_task("restart")
+        print("The LapiOS is now accessible on port %s (was: %s)." % (args[0], old))
+        return
     with open(UNIT) as f:
         text = f.read()
     text = re.sub(r"Environment=LAPIOS_PORT=\d+", "Environment=LAPIOS_PORT=%s" % args[0], text)
@@ -157,12 +208,22 @@ def cmd_port(args):
 
 
 def cmd_status(_args):
-    systemctl("--no-pager", "status", SERVICE)
+    if WINDOWS:
+        print("LapiOS task: %s" % ("running" if _win_task("is-active") == 0 else "not running"))
+    else:
+        systemctl("--no-pager", "status", SERVICE)
     port = unit_env("LAPIOS_PORT", "80")
     try:
-        ip = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
+        if WINDOWS:
+            import socket
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+            s.close()
+        else:
+            ip = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
     except Exception:
-        ip = "SZERVER_IP"
+        ip = "SERVER_IP"
     print("Web interface: http://%s%s" % (ip, "" if port == "80" else ":" + port))
 
 
@@ -174,6 +235,13 @@ def main():
     cmd, rest = args[0], args[1:]
     if cmd == "status":
         cmd_status(rest)
+    elif cmd == "logs" and WINDOWS:
+        log = os.path.join(load_core().DATA_DIR, "lapios.log")
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                print("".join(f.readlines()[-200:]), end="")
+        except OSError:
+            print("No log yet: %s" % log)
     elif cmd == "logs":
         os.execvp("journalctl", ["journalctl", "-u", SERVICE, "--no-pager", "-n", "200"] +
                   (["-f"] if "-f" in rest else []))
@@ -195,6 +263,9 @@ def main():
         print(load_core().VERSION)
     elif cmd == "uninstall":
         need_root()
+        if WINDOWS:
+            sys.exit(subprocess.call(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                      os.path.join(BASE, "uninstall.ps1")] + rest))
         os.execvp("bash", ["bash", os.path.join(BASE, "uninstall.sh")] + rest)
     else:
         print("Unknown command: %s\n" % cmd)

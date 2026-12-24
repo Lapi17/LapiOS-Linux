@@ -18,13 +18,17 @@ import uuid
 
 from fastapi import HTTPException
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 PRODUCT = "LapiOS"
 IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = os.name == "nt"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window flashes for helper commands
+PLATFORM = "windows" if IS_WINDOWS else ("linux" if IS_LINUX else sys.platform)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASE_DIR, "web")
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.environ.get("LAPIOS_DATA") or "/var/lib/lapios"
+DATA_DIR = os.environ.get("LAPIOS_DATA") or (
+    os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "LapiOS") if IS_WINDOWS else "/var/lib/lapios")
 APPS_DIR = os.path.join(DATA_DIR, "apps")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 SESSION_COOKIE = "lapi_session"
@@ -35,6 +39,48 @@ os.makedirs(APPS_DIR, exist_ok=True)
 
 
 # Help
+
+WIN_PATH_RE = re.compile(r"^[A-Za-z]:\\")
+
+
+def to_ui_paths(value, key=""):
+    """Windows: paths go to the interface with forward slashes (C:/Users/...), like the Linux ones it is built for."""
+    if isinstance(value, str):
+        return value.replace("\\", "/") if key != "content" and "\n" not in value and WIN_PATH_RE.match(value) else value
+    if isinstance(value, list):
+        return [to_ui_paths(v, key) for v in value]
+    if isinstance(value, dict):
+        return {k: to_ui_paths(v, k) for k, v in value.items()}
+    return value
+
+
+def _path_route_class():
+    from fastapi.routing import APIRoute
+    if not IS_WINDOWS:
+        return APIRoute
+    import json as _json
+    from fastapi.responses import JSONResponse
+
+    class WindowsPathRoute(APIRoute):
+        def get_route_handler(self):
+            inner = super().get_route_handler()
+
+            async def handler(request):
+                resp = await inner(request)
+                if isinstance(resp, JSONResponse) or resp.headers.get("content-type", "").startswith("application/json"):
+                    try:
+                        data = _json.loads(resp.body)
+                    except Exception:
+                        return resp
+                    new = JSONResponse(to_ui_paths(data), status_code=resp.status_code)
+                    for k, v in resp.headers.items():
+                        if k.lower() not in ("content-length", "content-type"):
+                            new.headers[k] = v
+                    return new
+                return resp
+            return handler
+    return WindowsPathRoute
+
 
 def fail(msg, code=400):
     raise HTTPException(status_code=code, detail=msg)
@@ -55,7 +101,7 @@ def run(cmd, timeout=30, input=None, cwd=None, env=None):
         e.update(env)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input,
-                           cwd=cwd, errors="replace", env=e)
+                           cwd=cwd, errors="replace", env=e, creationflags=NO_WINDOW)
         return p.returncode, p.stdout, p.stderr
     except FileNotFoundError:
         return 127, "", "The command not found: %s" % cmd[0]
@@ -71,7 +117,19 @@ def which(name):
 
 
 def is_root():
+    """Running with full rights: root on Linux, an elevated administrator / SYSTEM on Windows."""
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
     return IS_LINUX and os.geteuid() == 0
+
+
+def can_chown():
+    """File ownership can be handed over (Linux, as root); Windows has no uid/gid owners."""
+    return IS_LINUX and is_root()
 
 
 def first_user_ids():
@@ -86,7 +144,22 @@ def first_user_ids():
     return 1000, 1000
 
 
+WINDOWS_TZ = {  # Windows time zone names (tzutil /g) → IANA names used by the containers
+    "Central Europe Standard Time": "Europe/Budapest", "Central European Standard Time": "Europe/Warsaw",
+    "W. Europe Standard Time": "Europe/Berlin", "Romance Standard Time": "Europe/Paris", "GMT Standard Time": "Europe/London",
+    "E. Europe Standard Time": "Europe/Chisinau", "FLE Standard Time": "Europe/Kiev", "GTB Standard Time": "Europe/Bucharest",
+    "Russian Standard Time": "Europe/Moscow", "UTC": "UTC", "Coordinated Universal Time": "UTC",
+    "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver", "Pacific Standard Time": "America/Los_Angeles",
+    "Tokyo Standard Time": "Asia/Tokyo", "China Standard Time": "Asia/Shanghai", "India Standard Time": "Asia/Kolkata",
+    "AUS Eastern Standard Time": "Australia/Sydney",
+}
+
+
 def local_timezone():
+    if IS_WINDOWS:
+        code, out, _e = run(["tzutil", "/g"], timeout=10)
+        return WINDOWS_TZ.get(out.strip(), "Europe/Budapest" if code != 0 else "UTC")
     try:
         with open("/etc/timezone") as f:
             tz = f.read().strip()
@@ -119,11 +192,12 @@ def atomic_write_json(path, data, mode=0o600):
 DEFAULT_SETTINGS = {
     "accent": "#7c5cff",
     "wallpaper": "aurora",
-    "data_root": "/DATA",
+    "data_root": "C:/LapiOS-Data" if IS_WINDOWS else "/DATA",  # compose host paths: forward slashes
     "language": "en",
     "quick_links": [],
     "tile_order": [],
-    "file_bookmarks": ["/", "/home", "/DATA", "/media", "/mnt"],
+    "file_bookmarks": (["/", (os.environ.get("SystemDrive") or "C:") + "/", (os.environ.get("PUBLIC") or "C:\\Users\\Public").replace("\\", "/"),
+                        "C:/LapiOS-Data"] if IS_WINDOWS else ["/", "/home", "/DATA", "/media", "/mnt"]),
     "show_hidden": False,
     "ping_target": "8.8.8.8",
     "alerts": {
@@ -606,7 +680,7 @@ def stream_command(job, cmd, cwd=None, env=None):
     e["DOCKER_CLI_HINTS"] = "false"
     e.update(env or {})
     try:
-        p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=e, stdin=subprocess.DEVNULL,
+        p = subprocess.Popen(cmd, shell=shell, cwd=cwd, env=e, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError:
         job.log("The command is not found.")

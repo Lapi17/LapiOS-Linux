@@ -331,8 +331,8 @@ Pages.network = {
       </div>
       <div class="card mt"><div class="card-h"><h3>${icon('server')} Listening ports (services)</h3><div class="actions"><input class="input sm" style="width:180px" placeholder="Filter…" id="p-q"></div></div>
         <div class="table-wrap" style="max-height:420px" id="n-ports"><div class="loading-box"><div class="spinner"></div></div></div></div>
-      <div class="card mt" id="n-fw"><div class="card-b"><div class="spinner"></div></div></div>`;
-    this.firewall($('#n-fw', el), ctx);
+      <div class="card mt" id="n-fw" data-linux><div class="card-b"><div class="spinner"></div></div></div>`;
+    if (!isWindows()) this.firewall($('#n-fw', el), ctx);
 
     let showVirt = false;
     const loadIf = async () => {
@@ -837,28 +837,28 @@ Pages.system = {
     el.innerHTML = `
       <div class="grid g3">
         <div class="card"><div class="card-h"><h3>${icon('server')} System</h3></div><div class="card-b"><dl class="kv">
-          <dt>Hostname</dt><dd>${esc(info.hostname)} <button class="btn ghost sm icon" id="sy-host" title="Change">${icon('edit', 'sm')}</button></dd>
+          <dt>Hostname</dt><dd>${esc(info.hostname)} <button class="btn ghost sm icon" id="sy-host" data-linux title="Change">${icon('edit', 'sm')}</button></dd>
           <dt>System</dt><dd>${esc(info.os)}</dd><dt>Kernel</dt><dd>${esc(info.kernel)}</dd><dt>Architecture</dt><dd>${esc(info.arch)}</dd>
           ${info.model ? `<dt>Hardware</dt><dd>${esc(info.model)}</dd>` : ''}
           <dt>Processor</dt><dd>${esc(info.cpu_model)}<br><span class="muted small">${info.cores_physical || '?'} core / ${info.cores_logical} thread${info.cpu_max_mhz ? ` · max. ${(info.cpu_max_mhz / 1000).toFixed(2)} GHz` : ''}</span></dd>
           <dt>Memory</dt><dd>${fmt.bytes(info.mem_total)}</dd><dt>Started</dt><dd>${fmt.date(info.boot_time)}</dd>
           <dt>LapiOS</dt><dd>${esc(info.version)} (Python ${esc(info.python)})</dd></dl></div></div>
-        <div class="card"><div class="card-h"><h3>${icon('clock')} Time and time zone</h3></div><div class="card-b" id="sy-time"><div class="spinner"></div></div></div>
+        <div class="card" data-linux><div class="card-h"><h3>${icon('clock')} Time and time zone</h3></div><div class="card-b" id="sy-time"><div class="spinner"></div></div></div>
         <div class="card"><div class="card-h"><h3>${icon('power')} Power management</h3></div><div class="card-b col">
           <button class="btn" id="sy-reboot" style="justify-content:flex-start">${icon('refresh', 'sm')} Restart</button>
           <button class="btn danger" id="sy-off" style="justify-content:flex-start">${icon('power', 'sm')} Stop</button>
-          <button class="btn" id="sy-hp" style="justify-content:flex-start">${icon('rocket', 'sm')} LapiOS restart</button>
+          <button class="btn" id="sy-hp" data-linux style="justify-content:flex-start">${icon('rocket', 'sm')} LapiOS restart</button>
           <div class="tiny muted">After shutdown, the server can only be restarted physically (or via Wake-on-LAN).</div></div></div>
       </div>
-      <div class="card mt"><div class="card-h"><h3>${icon('rocket')} LapiOS update</h3>
+      <div class="card mt" data-linux><div class="card-h"><h3>${icon('rocket')} LapiOS update</h3>
         <div class="actions"><button class="btn sm" id="nu-upload">${icon('upload', 'sm')} Upload installer</button></div></div>
         <div class="card-b" id="nu-body"><div class="spinner"></div></div><input type="file" accept=".sh" hidden id="nu-file"></div>
       <div class="card mt"><div class="card-h"><h3>${icon('stethoscope')} Status check</h3><div class="actions"><button class="btn sm" id="dg-run">${icon('refresh', 'sm')} Retry</button></div></div>
         <div class="card-b" id="dg-body"><div class="spinner"></div></div></div>
-      <div class="card mt"><div class="card-h"><h3>${icon('download')} System Updates</h3><div class="actions">
+      <div class="card mt" data-linux><div class="card-h"><h3>${icon('download')} System Updates</h3><div class="actions">
         <button class="btn sm" id="up-check">${icon('search', 'sm')} Searching for updates</button><button class="btn sm primary" id="up-go">${icon('download', 'sm')} Install all</button></div></div>
         <div class="card-b" id="up-body"><div class="spinner"></div></div></div>
-      <div class="card mt"><div class="card-h"><h3>${icon('calendar')} Scheduled tasks (root crontab)</h3><div class="actions"><button class="btn sm primary" id="cr-save">${icon('check', 'sm')} Save</button></div></div>
+      <div class="card mt" data-linux><div class="card-h"><h3>${icon('calendar')} Scheduled tasks (root crontab)</h3><div class="actions"><button class="btn sm primary" id="cr-save">${icon('check', 'sm')} Save</button></div></div>
         <div class="card-b"><textarea class="editor" style="height:220px" id="cr-text" spellcheck="false" placeholder="0 4 * * * docker image prune -af"></textarea>
         <div class="tiny muted" style="margin-top:8px">Format: <span class="mono">minute hour day month week_ago command</span> · Example: <span class="mono">0 3 * * 0 /root/mentes.sh</span> (Sunday 3:00) · <span class="mono">@reboot command</span> (on startup)</div></div></div>`;
 
@@ -874,7 +874,7 @@ Pages.system = {
       try { await POST('/api/services/lapios.service/action', { action: 'restart' }); toast('Restarting…', 'info'); setTimeout(() => location.reload(), 5000); } catch (e) { toastErr(e); }
     };
 
-    GET('/api/system/time').then(t => {
+    if (!isWindows()) GET('/api/system/time').then(t => {
       if (!ctx.alive) return;
       const box = $('#sy-time', el);
       box.innerHTML = `<dl class="kv mb"><dt>Server Time</dt><dd id="sy-now"></dd><dt>Sync (NTP)</dt><dd>${t.synced ? '<span class="badge ok">synchronized</span>' : '<span class="badge warn">not synchronized</span>'}</dd></dl>
@@ -902,7 +902,7 @@ Pages.system = {
       if (rb) rb.onclick = () => App.power('reboot');
     };
     const loadUpd = () => GET('/api/system/updates').then(u => { if (ctx.alive) drawUpd(u); }).catch(e => { $('#up-body', el).textContent = e.message; });
-    loadUpd();
+    if (!isWindows()) loadUpd();
     $('#up-check', el).onclick = async () => { try { await Jobs.run(POST('/api/system/updates/check'), 'Searching for updates'); loadUpd(); } catch (e) { toastErr(e); } };
     $('#up-go', el).onclick = async () => {
       if (!await confirmDlg('System Update', 'All available package updates will be installed. This may take several minutes. Continue?', { ok: 'Update' })) return;
@@ -928,7 +928,7 @@ Pages.system = {
       const pb = $('[data-port]', box);
       if (pb) pb.onclick = () => this.changePort(r);
     };
-    nuLoad();
+    if (!isWindows()) nuLoad();
     $('#nu-upload', el).onclick = () => $('#nu-file', el).click();
     $('#nu-file', el).onchange = async e => {
       const f = e.target.files[0];
@@ -960,7 +960,7 @@ Pages.system = {
     diag();
     $('#dg-run', el).onclick = diag;
 
-    GET('/api/system/cron').then(r => { $('#cr-text', el).value = r.content; }).catch(e => { $('#cr-text', el).value = `# ${e.message}`; });
+    if (!isWindows()) GET('/api/system/cron').then(r => { $('#cr-text', el).value = r.content; }).catch(e => { $('#cr-text', el).value = `# ${e.message}`; });
     $('#cr-save', el).onclick = async () => {
       try { await PUT('/api/system/cron', { content: $('#cr-text', el).value }); toast('Crontab mentve.'); } catch (e) { toastErr(e); }
     };

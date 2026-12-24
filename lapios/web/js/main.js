@@ -20,18 +20,21 @@ const NAV = [
 ];
 const LOGO_SVG = '<svg class="lapi-logo" viewBox="0 0 48 48" aria-hidden="true"><polygon class="lg-f" style="--o:1;--d:0.0s" points="24,3 42.2,13.5 34,18.25 24,12.5"/><polygon class="lg-f" style="--o:0.8;--d:0.22s" points="42.2,13.5 42.2,34.5 34,29.75 34,18.25"/><polygon class="lg-f" style="--o:0.55;--d:0.44s" points="42.2,34.5 24,45 24,35.5 34,29.75"/><polygon class="lg-f" style="--o:0.42;--d:0.66s" points="24,45 5.8,34.5 14,29.75 24,35.5"/><polygon class="lg-f" style="--o:0.62;--d:0.88s" points="5.8,34.5 5.8,13.5 14,18.25 14,29.75"/><polygon class="lg-f" style="--o:0.9;--d:1.1s" points="5.8,13.5 24,3 24,12.5 14,18.25"/><polygon class="lg-table" points="24,12.5 34,18.25 34,29.75 24,35.5 14,29.75 14,18.25"/><path class="lg-l" pathLength="100" d="M20.5 17.8v12.4h8"/><path class="lg-star" d="M37.5 3.5l1 2.6 2.6 1-2.6 1-1 2.6-1-2.6-2.6-1 2.6-1z"/></svg>';
 
+/* Pages built on Linux tools (disks, Samba, systemd); the Windows edition leaves them out */
+const LINUX_ONLY_PAGES = ['storage', 'services'];
+
 function navItems() {
   const admin = isAdmin();
   const out = [];
   NAV.forEach(n => {
     if (n === '-') { if (admin && out.length && out[out.length - 1] !== '-') out.push('-'); return; }
-    if (admin || !n[3]) out.push(n);
+    if ((admin || !n[3]) && !(isWindows() && LINUX_ONLY_PAGES.includes(n[0]))) out.push(n);
   });
   return out;
 }
 function pageAllowed(name) {
   const n = NAV.find(x => x !== '-' && x[0] === name);
-  return !!n && (isAdmin() || !n[3]);
+  return !!n && (isAdmin() || !n[3]) && !(isWindows() && LINUX_ONLY_PAGES.includes(name));
 }
 
 /* router */
@@ -131,6 +134,8 @@ const App = {
         await new Promise(r => setTimeout(r, 3000));
       }
     }
+    State.platform = st.platform || 'linux';
+    document.body.classList.toggle('os-windows', State.platform === 'windows');
     I18n.apply(st.language);
     App.applyTheme(st.accent, st.wallpaper);
     $('#side-host').textContent = st.hostname;

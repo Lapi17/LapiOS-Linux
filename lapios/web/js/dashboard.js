@@ -217,7 +217,7 @@ Pages.dashboard = {
       const html = items.map(([c, t]) => `<div class="alert ${c}">${icon(c === 'info' ? 'info' : 'alert')}<div>${t}</div></div>`).join('');
       if (html !== lastAlerts) { $('#d-alerts', el).innerHTML = html; lastAlerts = html; }
     };
-    if (isAdmin()) GET('/api/system/updates').then(r => { upd = r; }).catch(() => {});
+    if (isAdmin() && !isWindows()) GET('/api/system/updates').then(r => { upd = r; }).catch(() => {});
 
     /* GPU card: only if there is an NVIDIA card; indicate what is missing if the driver is not present */
     const renderGpu = r => {

@@ -2047,5 +2047,15 @@
 "Invalid shortcut: {}": "Érvénytelen parancsikon: {}",
 "Invalid icon: {}": "Érvénytelen ikon: {}",
 "A system folder cannot be shared writable for guests.": "Rendszermappa vendégeknek nem osztható meg írhatóként.",
-"The root user cannot get a Samba password.": "A root felhasználó nem kaphat Samba-jelszót."
+"The root user cannot get a Samba password.": "A root felhasználó nem kaphat Samba-jelszót.",
+"Drives": "Meghajtók",
+"Dark theme interface for home servers – Windows edition": "Sötét témájú kezelőfelület otthoni szerverekhez – Windowsos kiadás",
+"lapios status # status and address (administrator PowerShell)": "lapios status # állapot és cím (rendszergazdai PowerShell)",
+"Not available in LapiOS for Windows.": "A Windowsos LapiOS-ben nem érhető el.",
+"Absolute route required (e.g. C:/Users).": "Teljes elérési út szükséges (pl. C:/Users).",
+"The terminal needs the pywinpty package - reinstall LapiOS.": "A terminálhoz a pywinpty csomag kell – telepítsd újra a LapiOS-t.",
+"The terminal is only available on Linux and Windows.": "A terminál csak Linuxon és Windowson érhető el.",
+"The port list is not available: {}": "A portlista nem érhető el: {}",
+"To extract, install 7-Zip ({}).": "A kicsomagoláshoz telepítsd a 7-Zipet ({}).",
+"The SSH client is not installed ({}).": "Az SSH kliens nincs telepítve ({})."
 }

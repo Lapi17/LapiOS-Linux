@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, Request
 
 import core
 
-router = APIRouter()
+router = APIRouter(route_class=core._path_route_class())
 
 NAME_RE = re.compile(r"^[A-Za-z0-9áéíóöőúüűÁÉÍÓÖŐÚÜŰ _.-]{1,40}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")

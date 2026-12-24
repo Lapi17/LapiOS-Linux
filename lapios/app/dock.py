@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, Request
 import core
 import sysinfo
 
-router = APIRouter()
+router = APIRouter(route_class=core._path_route_class())
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$")
@@ -856,6 +856,8 @@ def _clean_value(field, value):
     value = str(value if value is not None else "").strip()
     ftype = field.get("type", "text")
     label = field.get("label", field["key"])
+    if ftype == "path" and core.IS_WINDOWS:
+        value = value.replace("\\", "/")  # D:\Media → D:/Media (Docker Desktop accepts forward slashes)
     if any(c in value for c in "\"'\\\n\r\t{}"):
         core.fail("%s: must not contain quotes, apostrophes, curly braces, backslashes or line breaks."
                   % label)
@@ -863,9 +865,12 @@ def _clean_value(field, value):
         if not value.isdigit() or not 1 <= int(value) <= 65535:
             core.fail("%s: invalid port." % label)
     elif ftype == "path":
-        if not value.startswith("/") or "//" in value or "/../" in value + "/":
+        win = core.IS_WINDOWS and re.match(r"^[A-Za-z]:(/|$)", value)
+        if not (value.startswith("/") or win) or "//" in value or "/../" in value + "/":
             core.fail("%s: a valid absolute path is required." % label)
         value = value.rstrip("/") or "/"
+        if win and len(value) == 2:
+            value += "/"
     elif not value and field.get("required", True):
         core.fail("%s: required field." % label)
     if value and field.get("min") and len(value) < int(field["min"]):
@@ -952,6 +957,16 @@ def sensitive_host_path(p):
     """Host folder whose mounting into a container amounts to control over the machine (system folders, their
     parents, home folders with .ssh / shell start-up files)."""
     import files
+    if core.IS_WINDOWS and re.match(r"^[A-Za-z]:", p):
+        w = os.path.normpath(p.replace("/", "\\"))
+        if len(w) <= 3 or files.is_system_path(w):  # a whole drive, Windows, Program Files, AppData, .ssh
+            return True
+        if any(os.path.normcase(d).startswith(os.path.normcase(w).rstrip("\\") + "\\") for d in files.WIN_SYSTEM_DIRS):
+            return True
+        parts = [x for x in w.split("\\") if x]
+        return len(parts) <= 3 and len(parts) >= 2 and parts[1].lower() == "users"  # C:\Users, C:\Users\<name>
+    if core.IS_WINDOWS and ("pipe" in p.lower() and p.startswith(("//", "\\\\"))):
+        return True  # the Docker engine's named pipe
     p = os.path.normpath(p)
     if re.match(r"^/dev/(tty(USB|ACM|AMA)\d+|serial/by-id/[^/]+)$", p):  # a serial adapter (e.g. Zigbee stick) is fine
         return False

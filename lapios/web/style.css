@@ -551,3 +551,6 @@ table.table { width: 100%; border-collapse: collapse; }
   .modal { max-height: calc(100dvh - 20px); border-radius: 16px; }
   .modal-f { position: sticky; bottom: 0; }
 }
+
+/* Windows edition: Linux-only controls are left out */
+.os-windows [data-linux] { display: none !important; }

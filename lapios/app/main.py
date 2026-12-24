@@ -1,4 +1,4 @@
-"""LapiOS - web-based management interface for home Linux servers."""
+"""LapiOS - web-based management interface for home servers (Linux and Windows)."""
 import mimetypes
 import os
 import re
@@ -7,6 +7,35 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+def _windows_service_setup():
+    """Windows: the scheduled task cannot pass environment variables - the installer writes them into
+    lapios-service.json; pythonw.exe has no console, so the output goes to a log file in the data folder."""
+    if os.name != "nt":
+        return
+    import json
+    conf = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lapios-service.json")
+    try:
+        with open(conf, encoding="utf-8") as f:
+            for k, v in json.load(f).items():
+                if k in ("LAPIOS_PORT", "LAPIOS_DATA", "LAPIOS_HOST"):
+                    os.environ.setdefault(k, str(v))
+    except (OSError, ValueError):
+        pass
+    if sys.stdout is None or sys.stderr is None:
+        data = os.environ.get("LAPIOS_DATA") or os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "LapiOS")
+        os.makedirs(data, exist_ok=True)
+        log = os.path.join(data, "lapios.log")
+        try:
+            if os.path.getsize(log) > 5 * 1024 * 1024:
+                os.replace(log, log + ".1")
+        except OSError:
+            pass
+        sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", errors="replace", buffering=1)
+
+
+_windows_service_setup()
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.exceptions import HTTPException  # noqa: E402
@@ -75,6 +104,11 @@ ELEVATED = [(m, re.compile(p)) for m, p in (
     ("POST", r"^/api/vpn/[^/]+/(enable|disable)$"),
     ("WS", r"^/api/terminal/"),
 )]
+# Linux-only features (disks and mounts, Samba, drive pools, cloud mounts, UFW, systemd services, package
+# updates, crontab, hostname / time zone, chmod/chown, self-update from the web UI): on Windows they answer 501
+WINDOWS_UNSUPPORTED = ("/api/storage/", "/api/cloud", "/api/firewall", "/api/services", "/api/system/cron",
+                       "/api/system/updates", "/api/system/lapios-update", "/api/system/hostname", "/api/system/timezone",
+                       "/api/system/time", "/api/files/chmod", "/api/logs")
 NO_GZIP = ("/api/files/raw", "/api/files/zip", "/api/net/speedtest", "/api/settings/wallpaper", "/s/",
            "/api/backups/download", "/api/terminal")
 SECURITY_HEADERS = [(b"x-frame-options", b"SAMEORIGIN"), (b"x-content-type-options", b"nosniff"),
@@ -158,6 +192,8 @@ class Guard:
                     state = {}
                     scope["state"] = state
                 state["user"] = user
+                if core.IS_WINDOWS and path.startswith(WINDOWS_UNSUPPORTED):  # after authentication: no hints to strangers
+                    return await self._deny(scope, receive, send, 501, "Not available in LapiOS for Windows.")
 
         if scope["type"] == "websocket":
             return await self.inner(scope, receive, send)

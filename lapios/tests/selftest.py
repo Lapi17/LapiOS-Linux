@@ -21,6 +21,27 @@ import zipfile
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(BASE, "app")
 IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = os.name == "nt"
+
+
+def _under_wine():
+    """Wine runs the Windows build for testing, but without performance counters, ping.exe and the OpenSSH tools."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except Exception:
+        return False
+
+
+WINE = _under_wine()
+
+
+def same_path(a, b):
+    """The Windows edition sends paths with forward slashes (C:/x) - compare them as the OS does."""
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+FULL_OS = not WINE  # psutil counters, interfaces, port list, ping are available
 COLOR = sys.stdout.isatty()
 results = []
 
@@ -70,10 +91,24 @@ def unit_tests(tmp):
     import backup
     import dock
 
-    check("Sensitive host folders for containers / shares", lambda: all(dock.sensitive_host_path(x) for x in
-          ("/", "/etc", "/var", "/home", "/home/user", "/root/.ssh", "/var/run/docker.sock", "/run", "/dev/sda"))
-          and not any(dock.sensitive_host_path(x) for x in ("/DATA", "/DATA/AppData/x", "/home/user/Videos", "/mnt/1tb/Media", "/dev/ttyUSB0")))
-    check("Samba never forces root", lambda: storage._owner_name("/") is None)
+    if IS_WINDOWS:
+        check("Sensitive host folders for containers (Windows)", lambda: all(dock.sensitive_host_path(x) for x in
+              ("C:/", "D:/", "C:/Windows", "C:/Windows/System32", "C:/Program Files/x", "C:/Users", "C:/Users/bob",
+               "C:/Users/bob/AppData/Roaming", "C:/Users/bob/.ssh", "C:/ProgramData", "//./pipe/docker_engine"))
+              and not any(dock.sensitive_host_path(x) for x in ("C:/LapiOS-Data", "C:/LapiOS-Data/AppData/x",
+                                                               "C:/Users/bob/Videos", "D:/Media")))
+        import files
+        check("Windows system and secret folders", lambda: files.is_system_path("C:\\Windows\\System32")
+              and files.is_system_path("C:\\Users\\bob\\AppData\\Roaming\\Microsoft") and files.is_system_path("D:\\")
+              and not files.is_system_path("D:\\Media") and files.is_secret_path("C:\\Windows\\System32\\config\\SAM")
+              and files.is_secret_path(os.path.join(core.DATA_DIR, "config.json")) and not files.is_secret_path("D:\\Media\\a.mkv"))
+        check("Windows paths for the interface", lambda: files.norm("C:/Users/x") == "C:\\Users\\x" and files.norm("/") == "/"
+              and files.norm("d:\\") == "D:\\" and core.to_ui_paths({"p": "C:\\a\\b", "content": "C:\\x"}) == {"p": "C:/a/b", "content": "C:\\x"})
+    else:
+        check("Sensitive host folders for containers / shares", lambda: all(dock.sensitive_host_path(x) for x in
+              ("/", "/etc", "/var", "/home", "/home/user", "/root/.ssh", "/var/run/docker.sock", "/run", "/dev/sda"))
+              and not any(dock.sensitive_host_path(x) for x in ("/DATA", "/DATA/AppData/x", "/home/user/Videos", "/mnt/1tb/Media", "/dev/ttyUSB0")))
+        check("Samba never forces root", lambda: storage._owner_name("/") is None)
     secret = base64.b32encode(b"12345678901234567890").decode()
     check("TOTP – RFC 4226 tesztvektorok", lambda: core.totp_code(secret, 0) == "755224" and core.totp_code(secret, 1) == "287082"
           and core.totp_code(secret, 9) == "520489")
@@ -668,28 +703,41 @@ def run_api(a, base, fs):
     time.sleep(2.5)
     check("System Info", lambda: bool(a.req("GET", "/api/system/info")[1].get("hostname")))
     check("Live data", lambda: "cpu" in a.req("GET", "/api/system/live")[1]["point"])
-    check("Volume-pool list", lambda: (lambda d: isinstance(d["pools"], list) and isinstance(d["candidates"], list)
-          and "mfs" in d["policies"] and all(c["mountpoint"] != "/" for c in d["candidates"]))(a.req("GET", "/api/storage/pools")[1]))
-    check("Top processes and network usage applications", lambda: (lambda t: isinstance(t["cpu"], list) and isinstance(t["net"], list)
+    if IS_WINDOWS:
+        for ep in ("/api/storage/pools", "/api/storage/disks", "/api/cloud", "/api/firewall", "/api/services", "/api/system/cron",
+                   "/api/system/updates", "/api/system/lapios-update", "/api/system/time", "/api/logs"):
+            check("Windows: Linux-only feature answers 501 (%s)" % ep, lambda ep=ep: a.req("GET", ep)[0] == 501)
+    else:
+        check("Volume-pool list", lambda: (lambda d: isinstance(d["pools"], list) and isinstance(d["candidates"], list)
+              and "mfs" in d["policies"] and all(c["mountpoint"] != "/" for c in d["candidates"]))(a.req("GET", "/api/storage/pools")[1]))
+    if FULL_OS:
+        check("Top processes and network usage applications", lambda: (lambda t: isinstance(t["cpu"], list) and isinstance(t["net"], list)
           and all({"name", "rx", "tx"} <= set(x) for x in t["net"]) and len(t["net"]) <= 3)(a.req("GET", "/api/system/live?top=1")[1]["top"]))
-    check("Ping monitoring (8.8.8.8)", lambda: (lambda pg: pg["target"] == "8.8.8.8" and pg["count"] >= 1 and isinstance(pg["points"], list))(a.req("GET", "/api/system/live?ping=1")[1]["ping"]))
+    if FULL_OS:
+        check("Ping monitoring (8.8.8.8)", lambda: (lambda pg: pg["target"] == "8.8.8.8" and pg["count"] >= 1 and isinstance(pg["points"], list))(a.req("GET", "/api/system/live?ping=1")[1]["ping"]))
     check("Ping History (24 hours)", lambda: (lambda pg: pg["range"] == "24h" and pg["span"] == 86400 and isinstance(pg["points"], list))(a.req("GET", "/api/system/ping?range=24h")[1]))
     check("Invalid ping destination rejected", lambda: a.req("PUT", "/api/settings", {"ping_target": "8.8.8.8; id"})[0] == 400)
-    check("Top 5 CPU/Memory Consumers", lambda: (lambda t: len(t["mem"]) == 5 and all(0 <= x["pct"] <= 100 for x in t["cpu"] + t["mem"]))(a.req("GET", "/api/system/live?top=1")[1]["top"]))
+    if FULL_OS:
+        check("Top 5 CPU/Memory Consumers", lambda: (lambda t: len(t["mem"]) == 5 and all(0 <= x["pct"] <= 100 for x in t["cpu"] + t["mem"]))(a.req("GET", "/api/system/live?top=1")[1]["top"]))
     for rng in ("15m", "1h", "24h", "7d"):
         check("History (%s)" % rng, lambda rng=rng: a.req("GET", "/api/system/history?range=" + rng)[0] == 200)
     check("Folyamatlista", lambda: len(a.req("GET", "/api/system/processes")[1]["processes"]) > 3)
     check("Szenzorok", lambda: a.req("GET", "/api/system/sensors")[0] == 200)
-    check("Network mounts", lambda: len(a.req("GET", "/api/net/interfaces")[1]["interfaces"]) > 0)
-    check("Monitoring ports", lambda: a.req("GET", "/api/net/ports")[0] == 200)
-    check("Ping 127.0.0.1", lambda: a.req("POST", "/api/net/ping", {"host": "127.0.0.1"})[1].get("ok"))
+    if FULL_OS:
+        check("Network mounts", lambda: len(a.req("GET", "/api/net/interfaces")[1]["interfaces"]) > 0)
+        check("Monitoring ports", lambda: a.req("GET", "/api/net/ports")[0] == 200)
+        check("Ping 127.0.0.1", lambda: a.req("POST", "/api/net/ping", {"host": "127.0.0.1"})[1].get("ok"))
+    else:
+        check("Network interfaces answer (Wine: may be empty)", lambda: a.req("GET", "/api/net/interfaces")[0] == 200)
     check("Command injection rejected", lambda: a.req("POST", "/api/net/ping", {"host": "-c1;id"})[0] == 400)
     devices_tests(a)
     check("Speed test download", lambda: len(a.req("GET", "/api/net/speedtest/download?mb=2", raw=True)[1]) == 2 * 1048576)
     check("Upload speed test", lambda: a.req("POST", "/api/net/speedtest/upload", b"x" * 300000)[1]["bytes"] == 300000)
     check("Status check", lambda: len(a.req("GET", "/api/system/diagnostics")[1]["checks"]) > 5)
-    check("LapiOS update: status", lambda: (lambda r: r["current"] and isinstance(r["candidates"], list))(a.req("GET", "/api/system/lapios-update")[1]))
-    check("LapiOS update: invalid installer rejected", lambda: a.req("PUT", "/api/system/lapios-update/upload", b"#!/bin/sh\nrm -rf /\n" * 1000)[0] == 400
+    if not IS_WINDOWS:
+        check("LapiOS update: status", lambda: (lambda r: r["current"] and isinstance(r["candidates"], list))(a.req("GET", "/api/system/lapios-update")[1]))
+    if not IS_WINDOWS:
+        check("LapiOS update: invalid installer rejected", lambda: a.req("PUT", "/api/system/lapios-update/upload", b"#!/bin/sh\nrm -rf /\n" * 1000)[0] == 400
           and a.req("POST", "/api/system/lapios-update/run", {"path": "/etc/passwd"})[0] in (400, 404))
 
     def t_port():
@@ -708,12 +756,15 @@ def run_api(a, base, fs):
                     and a.req("POST", "/api/system/lapios-update/run", {"path": path, "port": busy.getsockname()[1]})[0] == 409)
         finally:
             busy.close()
-    check("LapiOS Port Configuration: Invalid and busy port rejected", t_port)
+    if not IS_WINDOWS:
+        check("LapiOS Port Configuration: Invalid and busy port rejected", t_port)
     check("Docker status", lambda: "installed" in a.req("GET", "/api/docker/status")[1])
     check("App Store", lambda: len(a.req("GET", "/api/appstore")[1]["apps"]) >= 50)
     check("Application tiles", lambda: a.req("GET", "/api/apps/tiles")[0] == 200)
-    check("Cloud storage providers", lambda: (lambda r: len(r["providers"]) >= 10 and isinstance(r["remotes"], list))(a.req("GET", "/api/cloud")[1]))
-    check("Cloud storage: invalid name and unknown provider rejected", lambda: a.req("POST", "/api/cloud", {"type": "webdav", "name": "../x", "fields": {}})[0] in (400, 412)
+    if not IS_WINDOWS:
+        check("Cloud storage providers", lambda: (lambda r: len(r["providers"]) >= 10 and isinstance(r["remotes"], list))(a.req("GET", "/api/cloud")[1]))
+    if not IS_WINDOWS:
+        check("Cloud storage: invalid name and unknown provider rejected", lambda: a.req("POST", "/api/cloud", {"type": "webdav", "name": "../x", "fields": {}})[0] in (400, 412)
           and a.req("POST", "/api/cloud", {"type": "ismeretlen", "name": "x"})[0] in (400, 412)
           and a.req("POST", "/api/cloud/oauth/start", {"type": "webdav"})[0] in (400, 412))
     old_data = os.path.join(fs, "regi-jellyfin")
@@ -778,8 +829,8 @@ def run_api(a, base, fs):
     target = os.path.join(fs, "cel")
     check("Delete to trash", lambda: a.req("POST", "/api/files/delete", {"paths": [target]})[0] == 200 and not os.path.exists(target))
     items = []
-    check("Trash listing", lambda: (items.extend(a.req("GET", "/api/trash")[1]["items"]) or True) and any(i["orig"] == target for i in items))
-    check("Restore", lambda: a.req("POST", "/api/trash/restore", {"ids": [i["id"] for i in items if i["orig"] == target]})[0] == 200
+    check("Trash listing", lambda: (items.extend(a.req("GET", "/api/trash")[1]["items"]) or True) and any(same_path(i["orig"], target) for i in items))
+    check("Restore", lambda: a.req("POST", "/api/trash/restore", {"ids": [i["id"] for i in items if same_path(i["orig"], target)]})[0] == 200
           and os.path.isdir(target))
     # small link with: permanent deletion background job, running; the link's target cannot be deleted
     keep = os.path.join(fs, "megtartando")
@@ -947,7 +998,8 @@ def devices_tests(a):
     check("Shutdown without setup → refused", lambda: a.req("POST", "/api/net/devices/%s/shutdown" % on["id"])[0] == 400)
     check("Wake a device that is off → starting", lambda: a.req("POST", "/api/net/devices/%s/wake" % off["id"])[1].get("state") == "starting"
           and a.req("GET", "/api/net/devices/status?fresh=1")[1]["status"][off["id"]]["state"] == "starting")
-    check("LapiOS SSH key", lambda: a.req("GET", "/api/net/devices/key")[1]["key"].startswith("ssh-ed25519 "))
+    if shutil.which("ssh-keygen"):
+        check("LapiOS SSH key", lambda: a.req("GET", "/api/net/devices/key")[1]["key"].startswith("ssh-ed25519 "))
     check("Edit device", lambda: a.req("PUT", "/api/net/devices/%s" % on["id"], {"name": "Átnevezett"})[1]["device"]["name"] == "Átnevezett")
     check("Delete devices", lambda: all(a.req("DELETE", "/api/net/devices/%s" % x["id"])[0] == 200 for x in (on, off))
           and a.req("GET", "/api/net/devices")[1]["devices"] == [])
@@ -990,8 +1042,13 @@ def security_tests(a, base):
         check("System folder write without confirmation → 428", lambda: e.req("POST", "/api/files/mkdir", {"path": "/etc", "name": "lapios-proba"})[0] == 428
               and not os.path.exists("/etc/lapios-proba"))
     check("Terminal cannot open without confirmation", lambda: ws_closed_code(base, e.cookie()) == 4428)
-    check("Mount volume confirmation required → 428", lambda: e.req("POST", "/api/storage/pools", {"name": "x"})[0] == 428
-          and e.req("POST", "/api/storage/persist", {"mountpoint": "/mnt/x"})[0] == 428)
+    if IS_WINDOWS:
+        check("System folder write without confirmation → 428 (Windows)", lambda: e.req("POST", "/api/files/mkdir",
+              {"path": os.environ.get("SystemRoot", "C:\\Windows"), "name": "lapios-proba"})[0] == 428
+              and not os.path.exists(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "lapios-proba")))
+    else:
+        check("Mount volume confirmation required → 428", lambda: e.req("POST", "/api/storage/pools", {"name": "x"})[0] == 428
+              and e.req("POST", "/api/storage/persist", {"mountpoint": "/mnt/x"})[0] == 428)
     check("VPN enabled without confirmation → 428", lambda: e.req("POST", "/api/vpn/%s/enable" % ("a" * 12), {"config": "x"})[0] == 428)
     store = a.req("GET", "/api/appstore")[1]
     store_apps = store.get("apps", store) if isinstance(store, dict) else store
@@ -1001,14 +1058,18 @@ def security_tests(a, base):
           and not os.path.exists(os.path.join(DATA, "apps", "lapiosproba428")))
     fd, suid = tempfile.mkstemp(prefix="lapios-suid-")
     os.close(fd)
-    check("Setuid permission without confirmation → 428", lambda: e.req("POST", "/api/files/chmod", {"path": suid, "mode": "4755"})[0] == 428
-          and not os.stat(suid).st_mode & 0o4000)
+    if IS_WINDOWS:
+        check("Windows: chmod answers 501", lambda: e.req("POST", "/api/files/chmod", {"path": suid, "mode": "4755"})[0] == 501)
+    else:
+        check("Setuid permission without confirmation → 428", lambda: e.req("POST", "/api/files/chmod", {"path": suid, "mode": "4755"})[0] == 428
+              and not os.stat(suid).st_mode & 0o4000)
     os.remove(suid)
     check("Reading LapiOS data / keys without confirmation → 428", lambda: e.req("GET", "/api/files/raw?path=" + urllib.parse.quote(os.path.join(DATA, "config.json")))[0] == 428
-          and e.req("GET", "/api/files/list?path=/root")[0] == 428)
+          and e.req("GET", "/api/files/list?path=" + urllib.parse.quote(
+              os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "config") if IS_WINDOWS else "/root"))[0] == 428)
     check("Backup of the LapiOS data without confirmation → 428", lambda: e.req("POST", "/api/backups", {
-        "name": "Proba428", "sources": [], "dest": "/tmp", "schedule": "manual", "keep": 1, "include_lapios": True})[0] == 428)
-    if shutil.which("smbd"):
+        "name": "Proba428", "sources": [], "dest": tempfile.gettempdir(), "schedule": "manual", "keep": 1, "include_lapios": True})[0] == 428)
+    if shutil.which("smbd") and not IS_WINDOWS:
         check("Samba: writable guest share of a system folder refused", lambda: e.req("POST", "/api/storage/samba/shares",
               {"name": "proba", "path": "/etc", "guest": True})[0] == 403)
     e.req("POST", "/api/auth/logout")
@@ -1196,6 +1257,11 @@ def terminal_test(base, cookie):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # Windows console: cp1252 cannot print arrows and accents
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     print("LapiOS self-check")
     tmp = tempfile.mkdtemp(prefix="lapios-selftest-")
     try:

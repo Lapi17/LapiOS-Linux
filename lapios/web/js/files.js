@@ -24,7 +24,15 @@ const FileTypes = {
 
 const rawUrl = (p, dl) => `/api/files/raw?${qs({ path: p, dl: dl ? 1 : undefined })}`;
 function joinPath(dir, name) { return (dir.endsWith('/') ? dir : dir + '/') + name; }
-function parentOf(p) { if (p === '/') return '/'; const i = p.replace(/\/+$/, '').lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+const DRIVE_RE = /^[A-Za-z]:$/;  /* Windows edition: paths are C:/Users/..., the root (/) lists the drives */
+function parentOf(p) {
+  if (p === '/') return '/';
+  const t = p.replace(/\/+$/, '');
+  if (DRIVE_RE.test(t)) return '/';
+  const i = t.lastIndexOf('/');
+  if (i === 2 && DRIVE_RE.test(t.slice(0, 2))) return t.slice(0, 3);
+  return i <= 0 ? '/' : t.slice(0, i);
+}
 
 /* Upload in progress (XHR, ongoing) */
 const Uploads = {
@@ -439,7 +447,7 @@ Pages.files = {
         <div class="fm-side card" style="padding:8px">
           <div class="lbl">${isAdmin() ? 'Favorites' : 'My Folders'}</div><div id="fm-bm"></div>
           <div class="lbl" ${isAdmin() ? '' : 'hidden'}>Disks</div><div id="fm-disks"></div>
-          <div ${isAdmin() ? '' : 'hidden'}><div class="lbl">Cloud storage</div><div id="fm-cloud"></div>
+          <div ${isAdmin() && !isWindows() ? '' : 'hidden'}><div class="lbl">Cloud storage</div><div id="fm-cloud"></div>
             <a data-tool="cloud" class="muted">${icon('plus', 'sm')}<span>Add cloud storage</span></a></div>
           <div class="lbl">Devices</div>
           <a data-tool="trash">${icon('trash', 'sm')}<span>Trash</span></a>
@@ -471,7 +479,7 @@ Pages.files = {
     /* top bar */
     const renderSide = async () => {
       const bms = (State.settings && State.settings.file_bookmarks) || [];
-      $('#fm-bm', el).innerHTML = bms.map(p => `<a data-go="${esc(p)}" title="${esc(p)}">${icon(p === '/' ? 'hdd' : 'folder', 'sm')}<span class="ellipsis">${esc(p === '/' ? 'Root (/)' : p.split('/').filter(Boolean).pop())}</span></a>`).join('');
+      $('#fm-bm', el).innerHTML = bms.map(p => `<a data-go="${esc(p)}" title="${esc(p)}">${icon(p === '/' || /^[A-Za-z]:\/?$/.test(p) ? 'hdd' : 'folder', 'sm')}<span class="ellipsis">${esc(p === '/' ? (isWindows() ? 'Drives' : 'Root (/)') : p.split('/').filter(Boolean).pop())}</span></a>`).join('');
       if (!isAdmin()) { markSide(); return; }
       try {
         const live = await GET('/api/system/live');
@@ -483,6 +491,7 @@ Pages.files = {
     };
     let clouds = [];
     const renderCloud = async () => {
+      if (isWindows()) return;  // rclone mounts are Linux-only
       try { clouds = (await GET('/api/cloud')).remotes; } catch (e) { return; }
       if (!ctx.alive) return;
       $('#fm-cloud', el).innerHTML = clouds.map((r, i) => `<a data-go="${esc(r.mountpoint)}" data-cloud="${i}" title="${esc(r.label)}${r.error ? ' – ' + esc(r.error) : ''}">
@@ -563,7 +572,10 @@ Pages.files = {
       const parts = st.path.split('/').filter(Boolean);
       let acc = '';
       let html = `<a data-p="/">${icon('hdd', 'sm')}</a>`;
-      parts.forEach(p => { acc += '/' + p; html += `<span class="sep">/</span><a data-p="${esc(acc)}">${esc(p)}</a>`; });
+      parts.forEach((p, i) => {
+        acc = i === 0 && DRIVE_RE.test(p) ? p + '/' : (acc.endsWith('/') ? acc : acc + '/') + p;
+        html += `<span class="sep">/</span><a data-p="${esc(acc)}">${esc(p)}</a>`;
+      });
       c.innerHTML = html;
       c.scrollLeft = c.scrollWidth;
     };
@@ -578,7 +590,10 @@ Pages.files = {
       inp.focus();
       inp.select();
       inp.onkeydown = ev => {
-        if (ev.key === 'Enter') { const v = inp.value.trim() || '/'; go(v.startsWith('/') ? v : '/' + v); }
+        if (ev.key === 'Enter') {
+          const v = (inp.value.trim() || '/').replace(/\\/g, isWindows() ? '/' : '\\');
+          go(v.startsWith('/') || /^[A-Za-z]:/.test(v) ? v : '/' + v);
+        }
         if (ev.key === 'Escape') renderCrumbs();
       };
       inp.onblur = () => setTimeout(renderCrumbs, 100);
@@ -813,7 +828,7 @@ Pages.files = {
           <dt>Type</dt><dd>${it.dir ? 'Folder' : esc(it.mime || 'File')}${it.link ? ` (szimbolikus link → ${esc(it.target)})` : ''}</dd>
           <dt>Size</dt><dd data-size>${it.dir ? '<button class="btn sm" data-calc>Size calculation</button>' : `${fmt.bytes(it.size)} (${it.size.toLocaleString(I18n.locale())} bytes)`}</dd>
           <dt>Modified</dt><dd>${fmt.date(it.mtime)}</dd><dt>Owner</dt><dd>${esc(it.owner)}:${esc(it.group)}</dd><dt>Permissions</dt><dd class="mono">${esc(it.mode)} (${esc(it.perm)})</dd></dl>
-          <div ${isAdmin() ? '' : 'hidden'}><h2 class="section">${icon('lock', 'sm')} Change permissions</h2>
+          <div ${isAdmin() && !isWindows() ? '' : 'hidden'}><h2 class="section">${icon('lock', 'sm')} Change permissions</h2>
           <div class="row wrap"><div class="field" style="width:110px;margin:0"><label>Permissions (octal)</label><input class="input mono" data-mode value="${esc(it.perm)}"></div>
           <div class="field grow" style="margin:0"><label>Owner (user:group)</label><input class="input mono" data-owner placeholder="${esc(it.owner)}:${esc(it.group)}"></div></div>
           ${it.dir ? '<label class="check" style="margin-top:12px"><input type="checkbox" data-rec> Application for all subfolders and files</label>' : ''}</div></div>`);

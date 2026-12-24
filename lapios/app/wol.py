@@ -29,12 +29,14 @@ OS_KINDS = ("linux", "windows", "macos")
 # Ports where a running PC/NAS usually answers (SSH, SMB, RDP, HTTP(S), Windows discovery, NetBIOS)
 PROBE_PORTS = (22, 445, 3389, 80, 443, 5357, 139)
 TRANSITION_SECONDS = 180
+REFUSED_OR_OPEN = {0, errno.ECONNREFUSED, getattr(errno, "WSAECONNREFUSED", 10061)}  # Windows: 10061
 CACHE_SECONDS = 4
 SHUTDOWN_CMD = {
     "linux": 'if [ "$(id -u)" = 0 ]; then systemctl poweroff || shutdown -h now; else sudo -n systemctl poweroff; fi',
     "macos": "sudo -n /sbin/shutdown -h now",
     "windows": "shutdown /s /t 0",
 }
+NULL_DEV = "NUL" if core.IS_WINDOWS else "/dev/null"
 SSH_DIR = os.path.join(core.DATA_DIR, "ssh")
 KEY = os.path.join(SSH_DIR, "id_ed25519")
 KNOWN_HOSTS = os.path.join(SSH_DIR, "known_hosts")
@@ -122,6 +124,13 @@ def clean(data, existing=None):
 def _arp():
     """IPv4 neighbour table: {ip: mac} (complete entries only)."""
     out = {}
+    if core.IS_WINDOWS:  # arp -a: "  192.168.0.50     aa-bb-cc-dd-ee-ff     dynamic"
+        _c, text, _e = core.run(["arp", "-a"], timeout=10)
+        for line in text.splitlines():
+            p = line.split()
+            if len(p) >= 3 and MAC_RE.match(p[1]) and p[1] not in ("ff-ff-ff-ff-ff-ff", "00-00-00-00-00-00"):
+                out[p[0]] = p[1].replace("-", ":").upper()
+        return out
     try:
         with open("/proc/net/arp", encoding="ascii", errors="replace") as f:
             next(f, None)
@@ -152,7 +161,7 @@ def _tcp_alive(ip, port, timeout=0.8):
     s.settimeout(timeout)
     try:
         code = s.connect_ex((ip, port))
-        return code in (0, errno.ECONNREFUSED)  # a refused connection is also an answer from a running machine
+        return code in REFUSED_OR_OPEN  # a refused connection is also an answer from a running machine
     except OSError:
         return False
     finally:
@@ -165,7 +174,9 @@ def _online(ip):
     with ThreadPoolExecutor(len(PROBE_PORTS)) as ex:
         if any(ex.map(lambda p: _tcp_alive(ip, p), PROBE_PORTS)):
             return True
-    code, _o, _e = core.run(["ping", "-c", "1", "-W", "1", ip] if core.IS_LINUX else ["ping", "-n", "1", "-w", "1000", ip], timeout=4)
+    code, out, _e = core.run(["ping", "-c", "1", "-W", "1", ip] if core.IS_LINUX else ["ping", "-n", "1", "-w", "1000", ip], timeout=4)
+    if core.IS_WINDOWS:  # Windows ping exits with 0 for "Destination host unreachable" too - only a real reply counts
+        return code == 0 and "ttl=" in out.lower()
     return code == 0
 
 
@@ -260,7 +271,8 @@ def ensure_key():
     if os.path.isfile(KEY) and os.path.isfile(KEY + ".pub"):
         return
     if not core.which("ssh-keygen"):
-        core.fail("The SSH client is not installed (Debian/Ubuntu: apt install openssh-client).")
+        core.fail("The SSH client is not installed (%s)." % ("Windows: Settings > Apps > Optional features > OpenSSH Client"
+                                                            if core.IS_WINDOWS else "Debian/Ubuntu: apt install openssh-client"))
     os.makedirs(SSH_DIR, mode=0o700, exist_ok=True)
     os.chmod(SSH_DIR, 0o700)
     for f in (KEY, KEY + ".pub"):
@@ -285,7 +297,7 @@ def _ssh(d, ip, command, timeout=25):
            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PasswordAuthentication=no",
            "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=3",
            "-o", "ServerAliveCountMax=2", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + KNOWN_HOSTS,
-           "-o", "GlobalKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-F", "/dev/null", "-T", "--", ip, command]
+           "-o", "GlobalKnownHostsFile=" + NULL_DEV, "-o", "LogLevel=ERROR", "-F", NULL_DEV, "-T", "--", ip, command]
     return core.run(cmd, timeout=timeout)
 
 

@@ -560,7 +560,8 @@ function setGauge(el, pct, label, color) {
 
 /* Page listing */
 const Pages = {};
-const State = { settings: null, user: null, info: null, me: null };
+const State = { settings: null, user: null, info: null, me: null, platform: 'linux' };
+const isWindows = () => State.platform === 'windows';
 
 /* notification center (event log) */
 const Events = {

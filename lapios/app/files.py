@@ -6,6 +6,7 @@ import html
 import json
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -23,13 +24,36 @@ from starlette.concurrency import run_in_threadpool
 
 import core
 
-router = APIRouter()
+router = APIRouter(route_class=core._path_route_class())
 
 PROTECTED = {"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/libx32", "/opt",
              "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/usr", "/var", "/mnt", "/media", "/tmp",
              "/usr/bin", "/usr/lib", "/usr/sbin", "/usr/local", "/var/lib", "/var/log", "/DATA",
              os.path.normpath(core.DATA_DIR), os.path.normpath(core.BASE_DIR)}
 TRASH_NAME = ".lapios-trash"
+
+
+def _win_env(name, default):
+    return os.path.normpath(os.environ.get(name) or default)
+
+
+# Windows: folders whose modification means control over the machine (system, programs, start-up / AppData,
+# SSH keys) and secrets (registry hives with password hashes, sshd host keys, LapiOS data)
+WIN_SYSTEM_DIRS = (_win_env("SystemRoot", r"C:\Windows"), _win_env("ProgramFiles", r"C:\Program Files"),
+                   _win_env("ProgramFiles(x86)", r"C:\Program Files (x86)"), _win_env("ProgramData", r"C:\ProgramData"),
+                   _win_env("SystemDrive", "C:") + "\\Recovery", _win_env("SystemDrive", "C:") + "\\Boot")
+WIN_SECRET_DIRS = (os.path.join(_win_env("SystemRoot", r"C:\Windows"), "System32", "config"),
+                   os.path.join(_win_env("ProgramData", r"C:\ProgramData"), "ssh"))
+if core.IS_WINDOWS:
+    _sd = _win_env("SystemDrive", "C:") + "\\"
+    PROTECTED = {os.path.normcase(x) for x in (_sd, os.path.join(_sd, "Users"), _win_env("PUBLIC", r"C:\Users\Public"),
+                                                 os.path.normpath(core.DATA_DIR), os.path.normpath(core.BASE_DIR))
+                 + WIN_SYSTEM_DIRS} | {"%s:\\" % chr(c) for c in range(ord("a"), ord("z") + 1)} | {"/"}
+
+
+def _win_under(p, d):
+    p, d = os.path.normcase(p), os.path.normcase(d).rstrip("\\")
+    return p == d or p.startswith(d + "\\")
 
 mimetypes.add_type("text/markdown", ".md")
 mimetypes.add_type("text/plain", ".log")
@@ -51,12 +75,29 @@ def norm(path):
         if not path.startswith("/"):
             core.fail("Absolute route required.")
         return os.path.normpath("/" + path.lstrip("/"))
+    if core.IS_WINDOWS:
+        if path in ("/", "\\"):
+            return "/"  # virtual root: the list of drives
+        p = path.replace("/", "\\")
+        if re.match(r"^\\[A-Za-z]:", p):
+            p = p[1:]
+        if not re.match(r"^[A-Za-z]:(\\|$)", p) or p.startswith("\\\\"):
+            core.fail("Absolute route required (e.g. C:/Users).")
+        p = os.path.normpath(p if len(p) > 2 else p + "\\")
+        return p[0].upper() + p[1:]
     return os.path.abspath(path)
 
 
+def windows_drives():
+    import string
+    return ["%s:\\" % c for c in string.ascii_uppercase if os.path.isdir("%s:\\" % c)]
+
+
 def _within(path, root):
-    rp = os.path.realpath(path)
-    rr = os.path.realpath(root)
+    if core.IS_WINDOWS and "/" in (path, root):
+        return root == "/"
+    rp = os.path.normcase(os.path.realpath(path))
+    rr = os.path.normcase(os.path.realpath(root))
     return rp == rr or rp.startswith(rr.rstrip(os.sep) + os.sep)
 
 
@@ -79,6 +120,20 @@ SECRET_DIRS = ("/root", "/etc/ssh", "/etc/sudoers.d")
 
 def is_secret_path(path):
     """Passwords, keys and LapiOS's own data (accounts, sessions, tokens): even reading them needs confirmation."""
+    if core.IS_WINDOWS:
+        data = os.path.realpath(core.DATA_DIR)
+        for p in {os.path.normpath(path), os.path.realpath(path)}:
+            if "\\.ssh\\" in os.path.normcase(p) + "\\" or any(_win_under(p, d) for d in WIN_SECRET_DIRS):
+                return True
+            if _win_under(p, data) and not _win_under(p, os.path.join(data, "trash")):
+                return True
+            base = os.path.basename(p).lower()
+            if base.startswith("lapios-") and ".tar.gz" in base:
+                for b in core.config.data.get("backups") or []:
+                    if b.get("include_lapios") and b.get("dest") and _win_under(os.path.dirname(p), b["dest"]) \
+                            and os.path.normcase(os.path.dirname(p)) == os.path.normcase(os.path.normpath(b["dest"])):
+                        return True
+        return False
     if not core.IS_LINUX:
         return False
     data = os.path.realpath(core.DATA_DIR)
@@ -109,6 +164,15 @@ SYSTEM_PREFIXES = ("/etc", "/usr", "/boot", "/root", "/bin", "/sbin", "/lib", "/
 
 
 def is_system_path(path):
+    if core.IS_WINDOWS:
+        for p in {os.path.normpath(path), os.path.realpath(path)}:
+            low = os.path.normcase(p) + "\\"
+            if any(_win_under(p, d) for d in WIN_SYSTEM_DIRS) or "\\.ssh\\" in low \
+                    or re.search(r"\\users\\[^\\]+\\appdata\\", low):  # a profile's AppData: start-up, settings
+                return True
+            if os.path.dirname(p) == p:  # a drive root itself
+                return True
+        return False
     if not core.IS_LINUX:
         return False
     for p in {path, os.path.realpath(path)}:
@@ -126,7 +190,7 @@ def wpath(request, path):
 
 
 def check_not_protected(request, path):
-    if path in PROTECTED:
+    if path in PROTECTED or (core.IS_WINDOWS and os.path.normcase(path) in PROTECTED):
         core.fail("System folder operation not allowed: %s" % path, 403)
     roots = core.current_user(request).get("roots") or []
     if core.current_user(request).get("role") != "admin" and any(os.path.normpath(r) == path for r in roots):
@@ -167,7 +231,7 @@ def _owner(uid, gid):
 
 def inherit_owner(path):
     """The newly created item will be owned by the parent folder's owner (when running as root)."""
-    if not core.is_root():
+    if not core.can_chown():
         return
     try:
         st = os.stat(os.path.dirname(path))
@@ -206,6 +270,14 @@ def entry_info(path, name=None):
 @router.get("/api/files/list")
 def list_dir(request: Request, path: str = "/"):
     path = apath(request, path)
+    if core.IS_WINDOWS and path == "/":
+        items = []
+        for d in windows_drives():
+            try:
+                items.append(dict(entry_info(d, d[:2]), name=d[:2]))
+            except OSError:
+                continue
+        return {"path": "/", "parent": None, "items": items, "disk": None}
     if not os.path.isdir(path):
         core.fail("The folder does not exist: %s" % path, 404)
     items = []
@@ -226,7 +298,7 @@ def list_dir(request: Request, path: str = "/"):
         disk = {"total": usage.total, "free": usage.free, "used": usage.used}
     except OSError:
         disk = None
-    parent = os.path.dirname(path) if path != os.path.dirname(path) else None
+    parent = os.path.dirname(path) if path != os.path.dirname(path) else ("/" if core.IS_WINDOWS else None)
     return {"path": path, "parent": parent, "items": items, "disk": disk}
 
 
@@ -804,7 +876,7 @@ def _copy(src, dst, job, state):
         return  # device files, FIFOs are not copied
     try:
         shutil.copystat(src, dst)
-        if core.is_root():
+        if core.can_chown():
             os.chown(dst, st.st_uid, st.st_gid)
     except OSError:
         pass
@@ -895,7 +967,7 @@ def write_text(request: Request, data: dict = Body(...)):
     if st:
         try:
             os.chmod(tmp, stat.S_IMODE(st.st_mode))
-            if core.is_root():
+            if core.can_chown():
                 os.chown(tmp, st.st_uid, st.st_gid)
         except OSError:
             pass
@@ -993,7 +1065,7 @@ def _extract_external(job, build, archive, dest):
         out = os.path.join(work, "out")
         os.makedirs(out)
         src, prefix = archive, []
-        if core.is_root():
+        if core.is_root() and core.IS_LINUX:  # Windows: 7-Zip restores no links unless -snl; the tree is checked below
             if not core.which("setpriv"):
                 raise RuntimeError("To securely extract, setpriv (util-linux) is required.")
             uid, gid = _nobody()
@@ -1041,12 +1113,18 @@ def _extract(path, dest, job):
             shutil.copyfileobj(fs, fd, 4 * 1024 * 1024)
     elif low.endswith((".7z", ".rar")):
         tool = core.which("7z") or core.which("7za") or core.which("7zz")
+        if not tool and core.IS_WINDOWS:
+            for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+                exe = os.path.join(base or "", "7-Zip", "7z.exe")
+                if base and os.path.isfile(exe):
+                    tool = exe
+                    break
         if tool:
             build = lambda src, out: [tool, "x", "-y", "-o" + out, src]  # noqa: E731
         elif low.endswith(".rar") and core.which("unrar"):
             build = lambda src, out: ["unrar", "x", "-o+", src, out + "/"]  # noqa: E731
         else:
-            raise RuntimeError("To extract, install 7-Zip (apt install p7zip-full).")
+            raise RuntimeError("To extract, install 7-Zip (%s)." % ("winget install 7zip.7zip" if core.IS_WINDOWS else "apt install p7zip-full"))
         _extract_external(job, build, path, dest)
     else:
         raise RuntimeError("Unsupported archive format.")
@@ -1067,7 +1145,7 @@ def extract(request: Request, data: dict = Body(...)):
         inherit_owner(dest)
         job.log("Extract here: %s" % dest)
         _extract(path, dest, job)
-        if core.is_root():
+        if core.can_chown():
             st = os.stat(parent)
             for root, dirs, files in os.walk(dest):
                 for n in dirs + files:

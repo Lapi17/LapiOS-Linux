@@ -2,6 +2,8 @@
 <h1 align="center">LapiOS</h1>
 <p align="center">A lightweight, self-hosted home server dashboard for Linux, with a glass dark interface.</p>
 
+> Looking for Windows? See **[LapiOS for Windows](https://github.com/Lapi17/LapiOS-Windows)**.
+
 ## Features
 
 - **Dashboard** - live CPU, memory, GPU, network and disk status, top apps by network use, drag-and-drop app tiles

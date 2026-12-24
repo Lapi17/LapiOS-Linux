@@ -50,7 +50,7 @@ def _new_place(u, ip):
 def auth_status(request: Request):
     s = core.config.settings
     return {"setup": core.is_setup_done(), "user": core.check_token(request.cookies.get(core.SESSION_COOKIE)),
-            "accent": s["accent"], "wallpaper": s["wallpaper"], "language": s.get("language", "en"), "hostname": socket.gethostname(),
+            "accent": s["accent"], "wallpaper": s["wallpaper"], "language": s.get("language", "en"), "hostname": socket.gethostname(), "platform": core.PLATFORM,
             "version": core.VERSION, "product": core.PRODUCT}
 
 

@@ -33,9 +33,39 @@ def files():
             yield arc, data, 0o755 if n.endswith(EXEC) else 0o644
 
 
+WINDOWS_ONLY = ("lapios/windows/", "lapios/requirements-windows.txt")
+
+
+def build_windows(items):
+    """LapiOS-Windows-<version>.zip: install.cmd / install.ps1 at the top, app/, web/, tests/ beside them."""
+    top = "LapiOS-Windows-%s/" % VERSION
+    zpath = os.path.join(DIST, "LapiOS-Windows-%s.zip" % VERSION)
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
+        for arc, data, _mode in items:
+            if arc.startswith("lapios/windows/"):
+                name = arc[len("lapios/windows/"):]
+            elif arc.startswith(("lapios/app/", "lapios/web/", "lapios/tests/")) or arc == "lapios/requirements-windows.txt":
+                name = arc[len("lapios/"):]
+            else:
+                continue  # Linux installer scripts, Linux README
+            if name.endswith((".ps1", ".cmd", ".txt")):
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")  # Windows line endings
+            zi = zipfile.ZipInfo(top + name, date_time=(2026, 10, 25, 12, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(zi, data)
+        for src, name in (("README-Windows.md", "README.md"), ("LICENSE", "LICENSE")):
+            with open(os.path.join(ROOT, src), "rb") as fh:
+                zi = zipfile.ZipInfo(top + name, date_time=(2026, 10, 25, 12, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, fh.read())
+    print("  %s  (%d KB)" % (zpath, os.path.getsize(zpath) // 1024))
+    return zpath
+
+
 def build():
     os.makedirs(DIST, exist_ok=True)
-    items = list(files())
+    all_items = list(files())
+    items = [i for i in all_items if not i[0].startswith(WINDOWS_ONLY)]
 
     tbuf = io.BytesIO()
     with tarfile.open(fileobj=tbuf, mode="w:gz", compresslevel=9) as tf:
@@ -90,6 +120,7 @@ __LAPIOS_PAYLOAD_BELOW__
     print("LapiOS %s" % VERSION)
     print("  %s (%d KB, %d file)" % (inst, os.path.getsize(inst) // 1024, len(items)))
     print("  %s  (%d KB)" % (zpath, os.path.getsize(zpath) // 1024))
+    build_windows(all_items)
     return inst, zpath
 
 
