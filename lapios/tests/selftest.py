@@ -71,8 +71,8 @@ def unit_tests(tmp):
     import dock
 
     check("Sensitive host folders for containers / shares", lambda: all(dock.sensitive_host_path(x) for x in
-          ("/", "/etc", "/var", "/home", "/home/lapi", "/root/.ssh", "/var/run/docker.sock", "/run", "/dev/sda"))
-          and not any(dock.sensitive_host_path(x) for x in ("/DATA", "/DATA/AppData/x", "/home/lapi/Videos", "/mnt/1tb/Media", "/dev/ttyUSB0")))
+          ("/", "/etc", "/var", "/home", "/home/user", "/root/.ssh", "/var/run/docker.sock", "/run", "/dev/sda"))
+          and not any(dock.sensitive_host_path(x) for x in ("/DATA", "/DATA/AppData/x", "/home/user/Videos", "/mnt/1tb/Media", "/dev/ttyUSB0")))
     check("Samba never forces root", lambda: storage._owner_name("/") is None)
     secret = base64.b32encode(b"12345678901234567890").decode()
     check("TOTP – RFC 4226 tesztvektorok", lambda: core.totp_code(secret, 0) == "755224" and core.totp_code(secret, 1) == "287082"
@@ -197,7 +197,7 @@ def unit_tests(tmp):
     import copy
     import vpn
     k1, k2 = "A" * 43 + "=", "B" * 42 + "Q="
-    wg_text = ("[Interface]\n# Key for LapiServer\n# NAT-PMP (Port Forwarding) = on\nPrivateKey = %s\n"
+    wg_text = ("[Interface]\n# Key for MyServer\n# NAT-PMP (Port Forwarding) = on\nPrivateKey = %s\n"
                "Address = 10.2.0.2/32, 2a07:b944::2:2/128\nDNS = 10.2.0.1\n\n[Peer]\n# HU#13\nPublicKey = %s\n"
                "AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 146.70.120.210:51820\nPersistentKeepalive = 25\n" % (k1, k2))
 
