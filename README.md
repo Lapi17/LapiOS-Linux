@@ -1,5 +1,5 @@
 <p align="center"><img src="lapios/web/icon.svg" width="120" alt="LapiOS logo"></p>
-<h1 align="center">LapiOS</h1>
+<h1 align="center">LapiOS for Linux</h1>
 <p align="center">A lightweight, self-hosted home server dashboard for Linux, with a glass dark interface.</p>
 
 > Looking for Windows? See **[LapiOS for Windows](https://github.com/Lapi17/LapiOS-Windows)**.
