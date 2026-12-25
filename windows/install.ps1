@@ -105,8 +105,11 @@ if ($Mode -eq 'Update' -and $env:FULL -ne '1' -and (Get-ScheduledTask -TaskName 
   $cfgFile = Join-Path $AppDir 'venv\pyvenv.cfg'
   $baseHome = if (Test-Path $cfgFile) { (Select-String -Path $cfgFile -Pattern '^home = (.+)$').Matches[0].Groups[1].Value } else { '' }
   if ($baseHome -and (Test-ProtectedPath (Join-Path $baseHome 'python.exe'))) {
-    & (Join-Path $AppDir 'venv\Scripts\python.exe') -c 'import fastapi, uvicorn, psutil, winpty' 2>$null
-    if ($LASTEXITCODE -eq 0) { $Quick = $true }
+    # A damaged environment prints an error here, which must lead to the complete installation, not stop the installer
+    try {
+      & (Join-Path $AppDir 'venv\Scripts\python.exe') -c 'import fastapi, uvicorn, psutil, winpty' 2>$null
+      if ($LASTEXITCODE -eq 0) { $Quick = $true }
+    } catch { Write-Verbose 'the Python environment is damaged' }
   }
 }
 if ($Quick) {
