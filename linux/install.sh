@@ -18,7 +18,7 @@ c_ok=$'\e[32m'; c_err=$'\e[31m'; c_warn=$'\e[33m'; c_info=$'\e[36m'; c_b=$'\e[1m
 step() { echo; echo "${c_info}==>${c_0} ${c_b}$*${c_0}"; }
 ok()   { echo "  ${c_ok}✔${c_0} $*"; }
 warn() { echo "  ${c_warn}!${c_0} $*"; }
-die()  { echo; echo "${c_err}HIBA:${c_0} $*" >&2; exit 1; }
+die()  { echo; echo "${c_err}ERROR:${c_0} $*" >&2; exit 1; }
 
 [ "$(uname -s)" = "Linux" ] || die "LapiOS only runs on Linux."
 [ "$(id -u)" -eq 0 ] || die "Run as root: sudo bash install.sh"
@@ -87,6 +87,55 @@ if [ "$QUICK" != "1" ]; then
   python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' || die "Python 3.8 or newer is required."
   ok "Python $(python3 -c 'import platform; print(platform.python_version())')"
 fi
+
+# The new Python packages come first, while the installed version is still untouched and running: without internet (or
+# with a full disk) the update stops here and nothing has changed. Works from any earlier version, also under its old name.
+install_deps() {  # $1: python of the virtual environment
+  "$1" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
+  "$1" -m pip install -q --upgrade -r "$SRC_DIR/requirements.txt" && return 0
+  warn "Some packages need to be built – installing the build tools…"
+  case "$PKG" in
+    apt) apt-get -o DPkg::Lock::Timeout=300 install -y -qq build-essential python3-dev >/dev/null ;;
+    dnf) dnf install -y -q gcc python3-devel >/dev/null ;;
+    pacman) pacman -S --noconfirm --needed base-devel >/dev/null ;;
+    zypper) zypper --non-interactive install gcc python3-devel >/dev/null ;;
+    *) return 1 ;;
+  esac
+  "$1" -m pip install -q --upgrade -r "$SRC_DIR/requirements.txt"
+}
+DEPS_READY=0
+for d in "$APP_DIR" /opt/novaos; do
+  if [ -x "$d/venv/bin/python" ] && [ ! -L "$d" ] && "$d/venv/bin/python" -c "import sys" >/dev/null 2>&1; then
+    if ! { [ "$QUICK" = "1" ] && cmp -s "$SRC_DIR/requirements.txt" "$d/requirements.txt"; }; then
+      step "Preparing the Python packages of the new version"
+      install_deps "$d/venv/bin/python" || die "The Python packages could not be downloaded (internet connection?). Nothing was changed, the installed version keeps running."
+      ok "Ready"
+    fi
+    DEPS_READY=1
+    break
+  fi
+done
+
+# If the new version cannot be installed completely or does not start, the previous one is put back
+PREV_DIR="$APP_DIR/previous"
+ROLLBACK=0
+finish() {
+  local rc=$?
+  [ "$ROLLBACK" = "1" ] || return 0
+  ROLLBACK=0
+  warn "The update failed – restoring the previous version…"
+  systemctl stop $SERVICE >/dev/null 2>&1 || true
+  for d in app web tests; do
+    if [ -d "$PREV_DIR/$d" ]; then rm -rf "${APP_DIR:?}/$d" && mv "$PREV_DIR/$d" "$APP_DIR/$d"; fi
+  done
+  for f in requirements.txt uninstall.sh; do if [ -f "$PREV_DIR/$f" ]; then mv -f "$PREV_DIR/$f" "$APP_DIR/$f"; fi; done
+  if [ -f "$PREV_DIR/service" ]; then mv -f "$PREV_DIR/service" "$UNIT"; fi
+  rm -rf "$PREV_DIR"
+  systemctl daemon-reload || true
+  systemctl restart $SERVICE && warn "The previous version is running again. Your settings and applications are unchanged." || true
+  exit "$rc"
+}
+trap finish EXIT
 
 # Switching from HomePanel 1.x
 if [ -f /etc/systemd/system/homepanel.service ] || [ -d /opt/homepanel ] || [ -d /var/lib/homepanel ]; then
@@ -220,11 +269,16 @@ if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep . >/
 fi
 
 # files
-REQ_CHANGED=1
-if [ -f "$APP_DIR/requirements.txt" ] && cmp -s "$SRC_DIR/requirements.txt" "$APP_DIR/requirements.txt"; then REQ_CHANGED=0; fi
 step "Files copied: $APP_DIR"
 mkdir -p "$APP_DIR" "$DATA_DIR/apps"
 chmod 700 "$DATA_DIR"
+rm -rf "$PREV_DIR"
+if [ -f "$UNIT" ] && [ -f "$APP_DIR/app/main.py" ]; then  # (after a rename from NovaOS there is no way back)
+  mkdir -m 700 "$PREV_DIR"
+  for d in app web tests requirements.txt uninstall.sh; do if [ -e "$APP_DIR/$d" ]; then cp -a "$APP_DIR/$d" "$PREV_DIR/"; fi; done
+  cp "$UNIT" "$PREV_DIR/service"
+  ROLLBACK=1
+fi
 rm -rf "$APP_DIR/app" "$APP_DIR/tests" "$APP_DIR/web.new"
 cp -r "$SRC_DIR/app" "$APP_DIR/app"
 cp -r "$SRC_DIR/tests" "$APP_DIR/tests"
@@ -242,20 +296,10 @@ if [ ! -x "$APP_DIR/venv/bin/python" ] || ! "$APP_DIR/venv/bin/python" -c "impor
   rm -rf "$APP_DIR/venv"
   python3 -m venv "$APP_DIR/venv" || die "venv creation failed (Debian/Ubuntu: apt install python3-venv)."
 fi
-if [ "$QUICK" = "1" ] && [ "$REQ_CHANGED" = "0" ]; then
-  ok "Dependencies unchanged – kept"
+if [ "$DEPS_READY" = "1" ]; then
+  ok "Dependencies are up to date"
 else
-"$APP_DIR/venv/bin/python" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
-if ! "$APP_DIR/venv/bin/python" -m pip install -q --upgrade -r "$APP_DIR/requirements.txt"; then
-  warn "Some packages need to be installed – installing translation tools…"
-  case "$PKG" in
-    apt) apt-get -o DPkg::Lock::Timeout=300 install -y -qq build-essential python3-dev >/dev/null ;;
-    dnf) dnf install -y -q gcc python3-devel >/dev/null ;;
-    pacman) pacman -S --noconfirm --needed base-devel >/dev/null ;;
-    zypper) zypper --non-interactive install gcc python3-devel >/dev/null ;;
-  esac
-  "$APP_DIR/venv/bin/python" -m pip install -q --upgrade -r "$APP_DIR/requirements.txt" || die "Python dependencies installation failed."
-fi
+install_deps "$APP_DIR/venv/bin/python" || die "Python dependencies installation failed."
 ok "Dependencies installed"
 fi
 
@@ -374,6 +418,8 @@ if [ "$UP" != "1" ]; then
   journalctl -u $SERVICE -n 40 --no-pager || true
   die "LapiOS failed to start. Details: sudo lapios logs"
 fi
+ROLLBACK=0
+rm -rf "$PREV_DIR"
 ok "The web interface is responding"
 
 if [ "${SKIP_SELFTEST:-0}" != "1" ] && { [ "$QUICK" != "1" ] || [ "${SELFTEST:-0}" = "1" ]; }; then
