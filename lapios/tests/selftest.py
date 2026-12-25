@@ -119,6 +119,11 @@ def unit_tests(tmp):
         check("Windows: host folders in the container settings", lambda: csettings.is_host_path("D:/Media") and csettings.is_host_path("d:\\Media")
               and not csettings.is_host_path("volume_name") and csettings.show_host_path("/run/desktop/mnt/host/c/Users/x") == "C:/Users/x"
               and csettings.show_host_path("C:\\a\\b") == "C:/a/b" and csettings.show_host_path("/var/run/docker.sock") == "/var/run/docker.sock")
+        import vpn
+        check("Windows: VPN key folder stays in its place", lambda: all(os.path.dirname(os.path.dirname(vpn.key_dir(
+              {"project": a}, b))) == os.path.join(core.DATA_DIR, "vpn") for a, b in (("..", "x"), ("x", ".."), ("a/../..", "b\\.."), (".", "."))))
+        check("Windows: other names of the drives need confirmation too", lambda: all(dock.sensitive_host_path(p) for p in (
+              "/c/Windows", "/host_mnt/c", "/mnt/host/c", "//c/Users", "\\\\?\\C:\\", "C:/Windows")) and not dock.sensitive_host_path("D:/Media"))
         check("Windows: Docker is looked for on local drives only", lambda: windocker._local_path("D:\\Docker")
               and not any(windocker._local_path(p) for p in ("\\\\host\\share", "//host/share", "\\\\?\\UNC\\host\\x", "Docker", "")))
         check("Windows: Docker tools only with the signature of Docker Inc.", lambda: bool(windocker.SIGNER_RE.search(

@@ -1121,7 +1121,12 @@ def _extract_external(job, build, archive, dest):
             raise RuntimeError("Mount failed.")
         _sanitize_tree(out, job)
         for n in os.listdir(out):
-            shutil.move(os.path.join(out, n), os.path.join(dest, n))  # a rename, unless dest is on another disk
+            try:
+                os.rename(os.path.join(out, n), os.path.join(dest, n))
+            except OSError as e:
+                if e.errno != errno.EXDEV or os.path.lexists(os.path.join(dest, n)):
+                    raise
+                shutil.move(os.path.join(out, n), os.path.join(dest, n))  # dest is on another disk
         if rc != 0:
             raise RuntimeError("Unpacking failed with errors: intact files unpacked, "
                                "Missing invalid or dangerous elements (see log).")

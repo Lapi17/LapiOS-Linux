@@ -536,7 +536,11 @@ def stack_command(name):
             work = os.path.join(os.path.normpath(root), "AppData", name)
             try:
                 os.makedirs(work, exist_ok=True)
-                return cmd + ["-p", name, "-f", f, "--project-directory", work], work
+                # The .env file is taken from the protected folder only: other users can write to the working folder
+                env = os.path.join(d, ".env")
+                if not os.path.exists(env):
+                    open(env, "a").close()
+                return cmd + ["-p", name, "-f", f, "--env-file", env, "--project-directory", work], work
             except OSError:
                 pass
         return cmd + ["-p", name, "-f", f], d
@@ -1079,6 +1083,8 @@ def sensitive_host_path(p):
         return len(parts) <= 3 and len(parts) >= 2 and parts[1].lower() == "users"  # C:\Users, C:\Users\<name>
     if core.IS_WINDOWS and ("pipe" in p.lower() and p.startswith(("//", "\\\\"))):
         return True  # the Docker engine's named pipe
+    if core.IS_WINDOWS and p.startswith(("/", "\\")):
+        return True  # /c/Windows, /host_mnt/c, \\\\?\\C:: other names of the drives, or the inside of the virtual machine
     p = os.path.normpath(p)
     if re.match(r"^/dev/(tty(USB|ACM|AMA)\d+|serial/by-id/[^/]+)$", p):  # a serial adapter (e.g. Zigbee stick) is fine
         return False

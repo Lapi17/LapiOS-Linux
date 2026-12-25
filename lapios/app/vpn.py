@@ -141,7 +141,11 @@ def key_dir(src, svc):
     """Folder of the env file with the WireGuard keys. Windows: apart from the state folder that is mounted into the
     containers, in the protected LapiOS data folder (only the compose command, run by LapiOS, reads it)."""
     if core.IS_WINDOWS:
-        return os.path.join(core.DATA_DIR, "vpn", re.sub(r"[^A-Za-z0-9_.-]", "_", src.get("project") or "app"), svc)
+        # Both names come from container labels, which anybody using Docker can set: never "..", never a separator
+        def safe(n):
+            n = re.sub(r"[^A-Za-z0-9_.-]", "_", n or "app")
+            return n if n.strip(".") else "_" * len(n)
+        return os.path.join(core.DATA_DIR, "vpn", safe(src.get("project")), safe(svc))
     return vpn_dir(src, svc)
 
 

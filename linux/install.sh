@@ -204,7 +204,7 @@ if systemctl is-active --quiet $SERVICE 2>/dev/null; then
   step "Stopping running LapiOS for the update"
   systemctl stop $SERVICE
 fi
-if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q .; then
+if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep . >/dev/null; then
   USER_PROC="$(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -n1 | cut -d'"' -f2 || true)"
   echo
   warn "Port $PORT is already in use${USER_PROC:+ (folyamat: $USER_PROC)}."
@@ -331,7 +331,7 @@ systemctl restart $SERVICE
 ok "$SERVICE.service enabled and started"
 
 if [ "$QUICK" != "1" ] || [ "$PORT" != "${PREV_PORT:-}" ]; then  # quick update: the rule exists unless the port changed
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
   ufw allow "$PORT/tcp" comment LapiOS >/dev/null && ok "UFW: $PORT/tcp is enabled"
 fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
