@@ -32,7 +32,7 @@ sudo bash dist/lapios-installer.sh
 
 The interface listens on port 80. To use another port: `sudo LAPIOS_PORT=8080 bash dist/lapios-installer.sh`
 
-Updates can be installed from **System > Update LapiOS**, or by running the installer again. If LapiOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept.
+Updates can be installed with one click from **System > Updates from GitHub** (only packages signed with the LapiOS release key are accepted), from **System > Update LapiOS**, or by running the installer again. If LapiOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept.
 
 ## Command line
 
