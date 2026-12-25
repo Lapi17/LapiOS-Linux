@@ -2,7 +2,7 @@
 
     python3 sign_release.py            (after build_installer.py)
 
-Creates dist/lapios-installer-<version>.sh (+ .sig) and dist/LapiOS-Windows-<version>.zip.sig. The private Ed25519
+Creates dist/linux/lapios-installer-<version>.sh (+ .sig) and dist/windows/LapiOS-Windows-<version>.zip.sig. The private Ed25519
 key is read from ~/.config/lapios-release/ed25519.key - it must never be committed or uploaded. Every signature is
 checked against the public key built into lapios/app/ghupdate.py before the script finishes.
 """
@@ -27,10 +27,10 @@ with open(os.path.join(ROOT, "lapios", "app", "ghupdate.py"), encoding="utf-8") 
 def main():
     with open(KEY, "rb") as f:
         key = serialization.load_pem_private_key(f.read(), password=None)
-    linux = os.path.join(DIST, "lapios-installer-%s.sh" % VERSION)
-    shutil.copyfile(os.path.join(DIST, "lapios-installer.sh"), linux)
+    linux = os.path.join(DIST, "linux", "lapios-installer-%s.sh" % VERSION)
+    shutil.copyfile(os.path.join(DIST, "linux", "lapios-installer.sh"), linux)
     pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(PUBLIC))
-    for path in (linux, os.path.join(DIST, "LapiOS-Windows-%s.zip" % VERSION)):
+    for path in (linux, os.path.join(DIST, "windows", "LapiOS-Windows-%s.zip" % VERSION)):
         with open(path, "rb") as f:
             data = f.read()
         sig = key.sign(data)

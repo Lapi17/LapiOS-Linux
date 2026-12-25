@@ -27,10 +27,10 @@ Linux with systemd and Python 3 (developed on Ubuntu 24.04). Docker can be insta
 git clone <repository-url> lapios-src
 cd lapios-src
 python3 build_installer.py
-sudo bash dist/lapios-installer.sh
+sudo bash dist/linux/lapios-installer.sh
 ```
 
-The interface listens on port 80. To use another port: `sudo LAPIOS_PORT=8080 bash dist/lapios-installer.sh`
+The interface listens on port 80. To use another port: `sudo LAPIOS_PORT=8080 bash dist/linux/lapios-installer.sh`
 
 Updates can be installed with one click from **System > Updates from GitHub** (only packages signed with the LapiOS release key are accepted), from **System > Update LapiOS**, or by running the installer again. If LapiOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept.
 
@@ -46,6 +46,9 @@ Commands include `status`, `logs`, `restart`, `reset-password`, `disable-2fa`, `
 
 | Path | Content |
 | --- | --- |
+| `linux/` | Installer of the Linux edition |
+| `windows/` | Installer and [description](windows/README.md) of the Windows edition |
+| `lapios/` | The program itself, shared by both editions: |
 | `lapios/app/` | Python backend (FastAPI) |
 | `lapios/web/` | Vanilla JavaScript interface, no build step |
 | `lapios/web/i18n/` | Translations. Keys are the English strings, `{}` is a dynamic value |

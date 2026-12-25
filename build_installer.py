@@ -1,6 +1,10 @@
-"""LapiOS installer package creation: python build_installer.py Output (dist/): lapios-installer.sh single-file,
-self-extracting installer (sudo bash lapios-installer.sh) lapios-<version>.zip source package (after extraction:
-sudo bash install.sh)"""
+"""LapiOS installer package creation: python build_installer.py
+
+    lapios/   the program itself, shared by both editions
+    linux/    installer of the Linux edition    ->  dist/linux/lapios-installer.sh (single file, self-extracting),
+                                                    dist/linux/lapios-<version>.zip (sudo bash lapios/install.sh)
+    windows/  installer of the Windows edition  ->  dist/windows/LapiOS-Windows-<version>.zip
+"""
 import base64
 import io
 import os
@@ -10,7 +14,8 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "lapios")
-DIST = os.path.join(ROOT, "dist")
+DIST_LINUX = os.path.join(ROOT, "dist", "linux")
+DIST_WINDOWS = os.path.join(ROOT, "dist", "windows")
 SKIP_DIRS = {"__pycache__", "vendor"}
 EXEC = (".sh",)
 
@@ -18,14 +23,15 @@ with open(os.path.join(SRC, "app", "core.py"), encoding="utf-8") as f:
     VERSION = re.search(r'^VERSION = "([^"]+)"', f.read(), re.M).group(1)
 
 
-def files():
-    for root, dirs, names in os.walk(SRC):
+def files(folder=SRC, top="lapios/"):
+    """(name in the package, content, mode) of every file of a folder."""
+    for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for n in sorted(names):
             if n.endswith((".pyc", ".pyo")):
                 continue
             full = os.path.join(root, n)
-            arc = "lapios/" + os.path.relpath(full, SRC).replace(os.sep, "/")
+            arc = top + os.path.relpath(full, folder).replace(os.sep, "/")
             with open(full, "rb") as fh:
                 data = fh.read()
             if n == "Dockerfile" or n.endswith((".py", ".sh", ".js", ".css", ".html", ".json", ".md", ".txt", ".svg", ".webmanifest")):
@@ -33,39 +39,29 @@ def files():
             yield arc, data, 0o755 if n.endswith(EXEC) else 0o644
 
 
-WINDOWS_ONLY = ("lapios/windows/", "lapios/requirements-windows.txt")
-
-
-def build_windows(items):
+def build_windows():
     """LapiOS-Windows-<version>.zip: install.cmd / install.ps1 at the top, app/, web/, tests/ beside them."""
     top = "LapiOS-Windows-%s/" % VERSION
-    zpath = os.path.join(DIST, "LapiOS-Windows-%s.zip" % VERSION)
+    zpath = os.path.join(DIST_WINDOWS, "LapiOS-Windows-%s.zip" % VERSION)
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
-        for arc, data, _mode in items:
-            if arc.startswith("lapios/windows/"):
-                name = arc[len("lapios/windows/"):]
-            elif arc.startswith(("lapios/app/", "lapios/web/", "lapios/tests/")) or arc == "lapios/requirements-windows.txt":
-                name = arc[len("lapios/"):]
-            else:
-                continue  # Linux installer scripts, Linux README
+        for name, data, _mode in list(files(os.path.join(ROOT, "windows"), "")) + list(files(SRC, "")):
             if name.endswith((".ps1", ".cmd", ".txt")):
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")  # Windows line endings
             zi = zipfile.ZipInfo(top + name, date_time=(2026, 10, 25, 12, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, data)
-        for src, name in (("README-Windows.md", "README.md"), ("LICENSE", "LICENSE")):
-            with open(os.path.join(ROOT, src), "rb") as fh:
-                zi = zipfile.ZipInfo(top + name, date_time=(2026, 10, 25, 12, 0, 0))
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(zi, fh.read())
+        with open(os.path.join(ROOT, "LICENSE"), "rb") as fh:
+            zi = zipfile.ZipInfo(top + "LICENSE", date_time=(2026, 10, 25, 12, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(zi, fh.read())
     print("  %s  (%d KB)" % (zpath, os.path.getsize(zpath) // 1024))
     return zpath
 
 
 def build():
-    os.makedirs(DIST, exist_ok=True)
-    all_items = list(files())
-    items = [i for i in all_items if not i[0].startswith(WINDOWS_ONLY)]
+    os.makedirs(DIST_LINUX, exist_ok=True)
+    os.makedirs(DIST_WINDOWS, exist_ok=True)
+    items = list(files()) + list(files(os.path.join(ROOT, "linux")))
 
     tbuf = io.BytesIO()
     with tarfile.open(fileobj=tbuf, mode="w:gz", compresslevel=9) as tf:
@@ -105,11 +101,11 @@ bash "$TMP/lapios/install.sh" "$@"
 exit $?
 __LAPIOS_PAYLOAD_BELOW__
 """ % {"v": VERSION}
-    inst = os.path.join(DIST, "lapios-installer.sh")
+    inst = os.path.join(DIST_LINUX, "lapios-installer.sh")
     with open(inst, "w", encoding="utf-8", newline="\n") as f:
         f.write(script + payload)
 
-    zpath = os.path.join(DIST, "lapios-%s.zip" % VERSION)
+    zpath = os.path.join(DIST_LINUX, "lapios-%s.zip" % VERSION)
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
         for arc, data, mode in items:
             zi = zipfile.ZipInfo(arc, date_time=(2026, 10, 25, 12, 0, 0))
@@ -120,7 +116,7 @@ __LAPIOS_PAYLOAD_BELOW__
     print("LapiOS %s" % VERSION)
     print("  %s (%d KB, %d file)" % (inst, os.path.getsize(inst) // 1024, len(items)))
     print("  %s  (%d KB)" % (zpath, os.path.getsize(zpath) // 1024))
-    build_windows(all_items)
+    build_windows()
     return inst, zpath
 
 
