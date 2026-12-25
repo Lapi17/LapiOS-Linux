@@ -280,7 +280,11 @@ if (-not $hasDocker) {
   Warn '  winget install Docker.DockerDesktop   (then sign in once so Docker starts)'
 }
 
-$ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -First 1).IPAddress
+# The adapter with the way out to the network: WSL, Hyper-V and other virtual adapters have addresses too
+$ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' })
+$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+$ip = ($ips | Where-Object { $route -and $_.InterfaceIndex -eq $route.InterfaceIndex } | Select-Object -First 1).IPAddress
+if (-not $ip) { $ip = ($ips | Select-Object -First 1).IPAddress }
 if (-not $ip) { $ip = $env:COMPUTERNAME }
 $url = if ($Port -eq 80) { "http://$ip" } else { "http://${ip}:$Port" }
 Write-Host ''
