@@ -3,7 +3,8 @@
 # Optional environment variables:
 #   LAPIOS_PORT=80 is the web interface port (default: 80, remains the previous port during updates)
 #   INSTALL_DOCKER=1|0 Docker installation without questions (1) or skipping (0)
-#   SKIP_SELFTEST=1 skips the end-user self-test
+#   SKIP_SELFTEST=1 skips the end-user self-test (a quick update skips it unless SELFTEST=1)
+#   FULL=1 complete reinstallation even if LapiOS is already installed (otherwise: quick update of the files)
 #   FORCE=1 even if a port is in use
 set -euo pipefail
 
@@ -37,14 +38,25 @@ fi
 PORT="${LAPIOS_PORT:-${PREV_PORT:-80}}"
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "Invalid port: $PORT"
 MODE="Install"; [ -d "$APP_DIR" ] && MODE="Update"
+# Quick update: LapiOS is installed and working - only the program files are replaced, the system packages, the
+# Python environment (unless its requirements changed), the firewall rules and the self-test are left alone.
+# FULL=1 forces the complete installation.
+QUICK=0
+if [ "$MODE" = "Update" ] && [ "${FULL:-0}" != "1" ] && [ -f "$UNIT" ] && [ -x "$APP_DIR/venv/bin/python" ] \
+    && "$APP_DIR/venv/bin/python" -c "import fastapi, uvicorn, psutil" >/dev/null 2>&1; then
+  QUICK=1
+  MODE="Quick update"
+fi
 
 echo
 echo "${c_b}  ✦ LapiOS $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$SRC_DIR/app/core.py") – $MODE${c_0}  (port: $PORT)"
 
 # ------------------------------------------------------------------ csomagok
-step "Package installation"
 PKG=none
-if command -v apt-get >/dev/null; then
+if [ "$QUICK" = "1" ]; then
+  step "LapiOS is already installed – only the program files are replaced (full reinstall: FULL=1)"
+elif command -v apt-get >/dev/null; then
+  step "Package installation"
   export DEBIAN_FRONTEND=noninteractive
   APT_WAIT=(-o DPkg::Lock::Timeout=300)  # wait if something else (e.g. automatic updates) holds the apt lock
   apt-get "${APT_WAIT[@]}" update -qq || warn "The apt-get update command reported an error – continuing."
@@ -56,20 +68,25 @@ if command -v apt-get >/dev/null; then
   fi
   PKG=apt
 elif command -v dnf >/dev/null; then
+  step "Package installation"
   dnf install -y -q python3 python3-pip curl util-linux iproute iputils smartmontools e2fsprogs openssh-clients >/dev/null || die "A dnf install sikertelen."
   PKG=dnf
 elif command -v pacman >/dev/null; then
+  step "Package installation"
   pacman -Sy --noconfirm --needed python python-pip curl util-linux iproute2 iputils smartmontools e2fsprogs openssh >/dev/null || die "Pacman installation failed."
   PKG=pacman
 elif command -v zypper >/dev/null; then
+  step "Package installation"
   zypper --non-interactive install python3 python3-pip curl util-linux iproute2 iputils smartmontools e2fsprogs openssh-clients >/dev/null || die "Zypper installation failed."
   PKG=zypper
 else
   warn "Unknown package manager – assuming python3 (with venv) and curl are installed."
 fi
-command -v python3 >/dev/null || die "Python3 not found."
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' || die "Python 3.8 or newer is required."
-ok "Python $(python3 -c 'import platform; print(platform.python_version())')"
+if [ "$QUICK" != "1" ]; then
+  command -v python3 >/dev/null || die "Python3 not found."
+  python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' || die "Python 3.8 or newer is required."
+  ok "Python $(python3 -c 'import platform; print(platform.python_version())')"
+fi
 
 # Switching from HomePanel 1.x
 if [ -f /etc/systemd/system/homepanel.service ] || [ -d /opt/homepanel ] || [ -d /var/lib/homepanel ]; then
@@ -203,6 +220,8 @@ if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q .
 fi
 
 # files
+REQ_CHANGED=1
+if [ -f "$APP_DIR/requirements.txt" ] && cmp -s "$SRC_DIR/requirements.txt" "$APP_DIR/requirements.txt"; then REQ_CHANGED=0; fi
 step "Files copied: $APP_DIR"
 mkdir -p "$APP_DIR" "$DATA_DIR/apps"
 chmod 700 "$DATA_DIR"
@@ -223,6 +242,9 @@ if [ ! -x "$APP_DIR/venv/bin/python" ] || ! "$APP_DIR/venv/bin/python" -c "impor
   rm -rf "$APP_DIR/venv"
   python3 -m venv "$APP_DIR/venv" || die "venv creation failed (Debian/Ubuntu: apt install python3-venv)."
 fi
+if [ "$QUICK" = "1" ] && [ "$REQ_CHANGED" = "0" ]; then
+  ok "Dependencies unchanged – kept"
+else
 "$APP_DIR/venv/bin/python" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
 if ! "$APP_DIR/venv/bin/python" -m pip install -q --upgrade -r "$APP_DIR/requirements.txt"; then
   warn "Some packages need to be installed – installing translation tools…"
@@ -235,6 +257,7 @@ if ! "$APP_DIR/venv/bin/python" -m pip install -q --upgrade -r "$APP_DIR/require
   "$APP_DIR/venv/bin/python" -m pip install -q --upgrade -r "$APP_DIR/requirements.txt" || die "Python dependencies installation failed."
 fi
 ok "Dependencies installed"
+fi
 
 # ------------------------------------------------------------------ browser components local copy (offline mode)
 step "Download web components (terminal, QR code)"
@@ -307,6 +330,7 @@ systemctl enable $SERVICE >/dev/null 2>&1
 systemctl restart $SERVICE
 ok "$SERVICE.service enabled and started"
 
+if [ "$QUICK" != "1" ] || [ "$PORT" != "${PREV_PORT:-}" ]; then  # quick update: the rule exists unless the port changed
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
   ufw allow "$PORT/tcp" comment LapiOS >/dev/null && ok "UFW: $PORT/tcp is enabled"
 fi
@@ -314,8 +338,10 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
   firewall-cmd --permanent --add-port="$PORT/tcp" >/dev/null && firewall-cmd --reload >/dev/null && ok "firewalld: $PORT/tcp enabled"
 fi
 
+fi
+
 # ------------------------------------------------------------------ Docker (optional)
-if ! command -v docker >/dev/null; then
+if [ "$QUICK" != "1" ] && ! command -v docker >/dev/null; then
   WANT="${INSTALL_DOCKER:-}"
   if [ -z "$WANT" ] && [ -t 0 ]; then
     echo
@@ -350,7 +376,7 @@ if [ "$UP" != "1" ]; then
 fi
 ok "The web interface is responding"
 
-if [ "${SKIP_SELFTEST:-0}" != "1" ]; then
+if [ "${SKIP_SELFTEST:-0}" != "1" ] && { [ "$QUICK" != "1" ] || [ "${SELFTEST:-0}" = "1" ]; }; then
   step "Self-test (on an isolated test instance, not accessible to your settings)"
   if "$APP_DIR/venv/bin/python" "$APP_DIR/tests/selftest.py"; then
     ok "All tests successful"

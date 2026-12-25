@@ -13,6 +13,7 @@
 - **Storage** - SMART status, mounting, formatting, drive pooling with mergerfs (no reformatting), NAS mounts, Samba shares
 - **NVIDIA GPU** - one switch to pass the GPU to a container, for example for Jellyfin transcoding
 - **System** - firewall (UFW), scheduled backups, automatic updates, cron, services, logs, web terminal
+- **Your own name and logo** - shown in the top left corner and on the login page (Settings > Appearance)
 - **Accounts** - administrators and restricted users, two-factor authentication, password confirmation for critical actions
 - **Languages** - English (default) and Hungarian
 
@@ -31,7 +32,7 @@ sudo bash dist/lapios-installer.sh
 
 The interface listens on port 80. To use another port: `sudo LAPIOS_PORT=8080 bash dist/lapios-installer.sh`
 
-Updates can be installed from **System > Update LapiOS**. Your accounts, settings and apps are kept.
+Updates can be installed from **System > Update LapiOS**, or by running the installer again. If LapiOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept.
 
 ## Command line
 
