@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# LapiOS installer / updater – run: sudo bash install.sh
+# KanOS installer / updater – run: sudo bash install.sh
 # Optional environment variables:
-#   LAPIOS_PORT=80 is the web interface port (default: 80, remains the previous port during updates)
+#   KANOS_PORT=80 is the web interface port (default: 80, remains the previous port during updates)
 #   INSTALL_DOCKER=1|0 Docker installation without questions (1) or skipping (0)
 #   SKIP_SELFTEST=1 skips the end-user self-test (a quick update skips it unless SELFTEST=1)
-#   FULL=1 complete reinstallation even if LapiOS is already installed (otherwise: quick update of the files)
+#   FULL=1 complete reinstallation even if KanOS is already installed (otherwise: quick update of the files)
 #   FORCE=1 even if a port is in use
 set -euo pipefail
 
-APP_DIR=/opt/lapios
-DATA_DIR=/var/lib/lapios
-SERVICE=lapios
+APP_DIR=/opt/kanos
+DATA_DIR=/var/lib/kanos
+SERVICE=kanos
 UNIT=/etc/systemd/system/$SERVICE.service
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -20,41 +20,52 @@ ok()   { echo "  ${c_ok}✔${c_0} $*"; }
 warn() { echo "  ${c_warn}!${c_0} $*"; }
 die()  { echo; echo "${c_err}ERROR:${c_0} $*" >&2; exit 1; }
 
-[ "$(uname -s)" = "Linux" ] || die "LapiOS only runs on Linux."
+[ "$(uname -s)" = "Linux" ] || die "KanOS only runs on Linux."
 [ "$(id -u)" -eq 0 ] || die "Run as root: sudo bash install.sh"
 command -v systemctl >/dev/null || die "The installer requires systemd."
-[ -f "$SRC_DIR/app/main.py" ] && [ -d "$SRC_DIR/web" ] || die "Run the installer from the LapiOS directory (missing app/ or web/ folder)."
+[ -f "$SRC_DIR/app/main.py" ] && [ -d "$SRC_DIR/web" ] || die "Run the installer from the KanOS directory (missing app/ or web/ folder)."
+
+# The project was called NovaOS, then LapiOS: an installation under a former name is taken over (see below)
+OLD=""
+if [ ! -f "$UNIT" ]; then
+  for n in lapios novaos; do
+    if [ -f "/etc/systemd/system/$n.service" ]; then OLD="$n"; break; fi
+  done
+fi
 
 # Update will keep the previous port if no other is specified
 PREV_PORT=""
-if [ -f "$UNIT" ]; then PREV_PORT="$(sed -n 's/^Environment=LAPIOS_PORT=\([0-9]*\)$/\1/p' "$UNIT" | head -n1)"; fi
-if [ -z "$PREV_PORT" ] && [ -f /etc/systemd/system/novaos.service ]; then  # installed under the former name
-  PREV_PORT="$(sed -n 's/^Environment=\(LAPIOS\|NOVAOS\)_PORT=\([0-9]*\)$/\2/p' /etc/systemd/system/novaos.service | head -n1)"
-fi
+for u in "$UNIT" ${OLD:+"/etc/systemd/system/$OLD.service"}; do
+  if [ -z "$PREV_PORT" ] && [ -f "$u" ]; then
+    PREV_PORT="$(sed -n 's/^Environment=\(KANOS\|LAPIOS\|NOVAOS\)_PORT=\([0-9]*\)$/\2/p' "$u" | head -n1)"
+  fi
+done
 if [ -f /etc/systemd/system/homepanel.service ]; then
-  OLD="$(sed -n 's/^Environment=HOMEPANEL_PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/homepanel.service | head -n1)"
-  PREV_PORT="${PREV_PORT:-$OLD}"
+  HP_PORT="$(sed -n 's/^Environment=HOMEPANEL_PORT=\([0-9]*\)$/\1/p' /etc/systemd/system/homepanel.service | head -n1)"
+  PREV_PORT="${PREV_PORT:-$HP_PORT}"
 fi
-PORT="${LAPIOS_PORT:-${PREV_PORT:-80}}"
+# (the web updater of earlier versions passes the port under the former name)
+PORT="${KANOS_PORT:-${LAPIOS_PORT:-${NOVAOS_PORT:-${PREV_PORT:-80}}}}"
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "Invalid port: $PORT"
-MODE="Install"; [ -d "$APP_DIR" ] && MODE="Update"
-# Quick update: LapiOS is installed and working - only the program files are replaced, the system packages, the
+MODE="Install"; if [ -d "$APP_DIR" ] || [ -n "$OLD" ]; then MODE="Update"; fi
+# Quick update: KanOS is installed and working - only the program files are replaced, the system packages, the
 # Python environment (unless its requirements changed), the firewall rules and the self-test are left alone.
 # FULL=1 forces the complete installation.
 QUICK=0
-if [ "$MODE" = "Update" ] && [ "${FULL:-0}" != "1" ] && [ -f "$UNIT" ] && [ -x "$APP_DIR/venv/bin/python" ] \
-    && "$APP_DIR/venv/bin/python" -c "import fastapi, uvicorn, psutil" >/dev/null 2>&1; then
+CUR_DIR="${OLD:+/opt/$OLD}"; CUR_DIR="${CUR_DIR:-$APP_DIR}"  # where the installed version is now
+if [ "$MODE" = "Update" ] && [ "${FULL:-0}" != "1" ] && { [ -f "$UNIT" ] || [ -n "$OLD" ]; } && [ -x "$CUR_DIR/venv/bin/python" ] \
+    && "$CUR_DIR/venv/bin/python" -c "import fastapi, uvicorn, psutil" >/dev/null 2>&1; then
   QUICK=1
   MODE="Quick update"
 fi
 
 echo
-echo "${c_b}  ✦ LapiOS $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$SRC_DIR/app/core.py") – $MODE${c_0}  (port: $PORT)"
+echo "${c_b}  ✦ KanOS $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$SRC_DIR/app/core.py") – $MODE${c_0}  (port: $PORT)"
 
 # ------------------------------------------------------------------ csomagok
 PKG=none
 if [ "$QUICK" = "1" ]; then
-  step "LapiOS is already installed – only the program files are replaced (full reinstall: FULL=1)"
+  step "KanOS is already installed – only the program files are replaced (full reinstall: FULL=1)"
 elif command -v apt-get >/dev/null; then
   step "Package installation"
   export DEBIAN_FRONTEND=noninteractive
@@ -104,17 +115,14 @@ install_deps() {  # $1: python of the virtual environment
   "$1" -m pip install -q --upgrade -r "$SRC_DIR/requirements.txt"
 }
 DEPS_READY=0
-for d in "$APP_DIR" /opt/novaos; do
-  if [ -x "$d/venv/bin/python" ] && [ ! -L "$d" ] && "$d/venv/bin/python" -c "import sys" >/dev/null 2>&1; then
-    if ! { [ "$QUICK" = "1" ] && cmp -s "$SRC_DIR/requirements.txt" "$d/requirements.txt"; }; then
-      step "Preparing the Python packages of the new version"
-      install_deps "$d/venv/bin/python" || die "The Python packages could not be downloaded (internet connection?). Nothing was changed, the installed version keeps running."
-      ok "Ready"
-    fi
-    DEPS_READY=1
-    break
+if [ -x "$CUR_DIR/venv/bin/python" ] && [ ! -L "$CUR_DIR" ] && "$CUR_DIR/venv/bin/python" -c "import sys" >/dev/null 2>&1; then
+  if ! { [ "$QUICK" = "1" ] && cmp -s "$SRC_DIR/requirements.txt" "$CUR_DIR/requirements.txt"; }; then
+    step "Preparing the Python packages of the new version"
+    install_deps "$CUR_DIR/venv/bin/python" || die "The Python packages could not be downloaded (internet connection?). Nothing was changed, the installed version keeps running."
+    ok "Ready"
   fi
-done
+  DEPS_READY=1
+fi
 
 # If the new version cannot be installed completely or does not start, the previous one is put back
 PREV_DIR="$APP_DIR/previous"
@@ -125,6 +133,21 @@ finish() {
   ROLLBACK=0
   warn "The update failed – restoring the previous version…"
   systemctl stop $SERVICE >/dev/null 2>&1 || true
+  if [ -n "$OLD" ]; then  # the version under the former name is still complete, only its data folder was renamed
+    systemctl disable $SERVICE >/dev/null 2>&1 || true
+    rm -f "$UNIT" /usr/local/bin/kanos
+    rm -rf "${APP_DIR:?}"
+    if [ -L "/var/lib/$OLD" ] && [ -d "$DATA_DIR" ]; then
+      rm -f "/var/lib/$OLD"
+      mv "$DATA_DIR" "/var/lib/$OLD"
+      for l in homepanel novaos lapios; do if [ -L "/var/lib/$l" ]; then ln -sfn "/var/lib/$OLD" "/var/lib/$l"; fi; done
+      if [ -f "/var/lib/$OLD/config.json.before-kanos" ]; then mv -f "/var/lib/$OLD/config.json.before-kanos" "/var/lib/$OLD/config.json"; fi
+    fi
+    systemctl daemon-reload || true
+    systemctl enable "$OLD" >/dev/null 2>&1 || true
+    systemctl restart "$OLD" && warn "The previous version is running again. Your settings and applications are unchanged." || true
+    exit "$rc"
+  fi
   for d in app web tests; do
     if [ -d "$PREV_DIR/$d" ]; then rm -rf "${APP_DIR:?}/$d" && mv "$PREV_DIR/$d" "$APP_DIR/$d"; fi
   done
@@ -149,108 +172,117 @@ if [ -f /etc/systemd/system/homepanel.service ] || [ -d /opt/homepanel ] || [ -d
     ok "Settings, Account & Installed Applications"
   fi
   if [ -f /etc/samba/homepanel.conf ]; then
-    mv /etc/samba/homepanel.conf /etc/samba/lapios.conf
-    sed -i 's#/etc/samba/homepanel.conf#/etc/samba/lapios.conf#' /etc/samba/smb.conf 2>/dev/null || true
+    mv /etc/samba/homepanel.conf /etc/samba/kanos.conf
+    sed -i 's#/etc/samba/homepanel.conf#/etc/samba/kanos.conf#' /etc/samba/smb.conf 2>/dev/null || true
     ok "Samba shares mounted"
   fi
   if grep -q '# homepanel$' /etc/fstab 2>/dev/null; then
-    cp /etc/fstab /etc/fstab.pre-lapios.bak
-    sed -i 's/# homepanel$/# lapios/' /etc/fstab
+    cp /etc/fstab /etc/fstab.pre-kanos.bak
+    sed -i 's/# homepanel$/# kanos/' /etc/fstab
     ok "Automatic mounts imported"
   fi
   rm -rf /opt/homepanel
 fi
 
-# Switching from the former name (NovaOS): service, folders, units, shares, trash, images, backups
-if [ -f /etc/systemd/system/novaos.service ] || { [ -d /opt/novaos ] && [ ! -L /opt/novaos ]; } || { [ -d /var/lib/novaos ] && [ ! -L /var/lib/novaos ]; }; then
-  step "Renaming NovaOS to LapiOS"
-  systemctl disable --now novaos >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/novaos.service /usr/local/bin/novaos
-  if [ -d /opt/novaos ] && [ ! -L /opt/novaos ] && [ ! -e "$APP_DIR" ]; then mv /opt/novaos "$APP_DIR"; fi
-  if [ -d /var/lib/novaos ] && [ ! -L /var/lib/novaos ] && [ ! -e "$DATA_DIR" ]; then
-    mv /var/lib/novaos "$DATA_DIR"
-    ln -s "$DATA_DIR" /var/lib/novaos  # existing containers may refer to the old path
+# Taking over an installation made under a former name (LapiOS, NovaOS), first half: the data folder gets the new name, the
+# program is copied. The old program and its service stay until the new one has started, so there is a way back.
+if [ -z "$OLD" ]; then  # without a service only the settings may be there (uninstalled, settings kept)
+  for n in lapios novaos; do
+    if [ ! -e "$DATA_DIR" ] && [ -d "/var/lib/$n" ] && [ ! -L "/var/lib/$n" ]; then
+      mv "/var/lib/$n" "$DATA_DIR"
+      ln -s "$DATA_DIR" "/var/lib/$n"
+      ok "Settings of the earlier installation: $DATA_DIR"
+    fi
+  done
+fi
+if [ -n "$OLD" ]; then
+  step "Renaming $(case "$OLD" in lapios) echo LapiOS ;; *) echo NovaOS ;; esac) to KanOS"
+  OLD_DATA="/var/lib/$OLD"
+  if [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ] && [ -e "$DATA_DIR" ]; then
+    [ ! -f "$DATA_DIR/config.json" ] || die "Settings were found both in $OLD_DATA and $DATA_DIR. Move the one you do not need away, then run the installer again. Nothing was changed."
+    mv "$DATA_DIR" "$DATA_DIR.unused-$(date +%Y%m%d-%H%M%S)"  # an empty or foreign folder
   fi
-  if [ -L /var/lib/homepanel ]; then ln -sfn "$DATA_DIR" /var/lib/homepanel; fi
-  ok "Program, settings and installed applications: $APP_DIR, $DATA_DIR"
-  # Drive pools and cloud storage units (the running mounts stay; the new names take effect at the next start)
-  for u in /etc/systemd/system/novaos-pool-*.service /etc/systemd/system/novaos-cloud-*.service; do
-    [ -e "$u" ] || continue
-    n="$(basename "$u")"; new="/etc/systemd/system/lapios-${n#novaos-}"
-    was=0; systemctl is-enabled --quiet "$n" 2>/dev/null && was=1
+  rm -rf "${APP_DIR:?}"  # no service uses it: left there by an interrupted update
+  if [ -d "/opt/$OLD/venv" ]; then
+    mkdir -p "$APP_DIR"
+    cp -a "/opt/$OLD/venv" "$APP_DIR/venv" || { rm -rf "$APP_DIR"; die "Not enough space in /opt? Nothing was changed."; }
+    if [ -d "/opt/$OLD/web/vendor" ]; then mkdir -p "$APP_DIR/web"; cp -a "/opt/$OLD/web/vendor" "$APP_DIR/web/vendor"; fi
+  fi
+  ROLLBACK=1
+  systemctl stop "$OLD" >/dev/null 2>&1 || true
+  if [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ]; then
+    if [ -f "$OLD_DATA/config.json" ]; then cp -p "$OLD_DATA/config.json" "$OLD_DATA/config.json.before-kanos"; fi
+    mv "$OLD_DATA" "$DATA_DIR"
+    ln -s "$DATA_DIR" "$OLD_DATA"  # existing containers may refer to the old path
+  fi
+  for l in homepanel novaos lapios; do if [ -L "/var/lib/$l" ]; then ln -sfn "$DATA_DIR" "/var/lib/$l"; fi; done
+  ok "Settings and installed applications: $DATA_DIR"
+fi
+
+# Second half, once the new version is running: units, shares, mounts and images that carry a former name
+finish_rename() {
+  local n u f new was mp img d DIRS
+  for n in lapios novaos; do
     systemctl disable "$n" >/dev/null 2>&1 || true
-    sed -e 's#/var/lib/novaos#/var/lib/lapios#g; s#novaos-#lapios-#g; s#NovaOS#LapiOS#g' "$u" > "$new"
-    rm -f "$u"
-    if [ "$was" = "1" ]; then systemctl daemon-reload; systemctl enable "$(basename "$new")" >/dev/null 2>&1 || true; fi
-    ok "$n -> $(basename "$new")"
+    rm -f "/etc/systemd/system/$n.service"
+    if [ -e "/usr/local/bin/$n" ] || [ "$n" = "$OLD" ]; then ln -sfn /usr/local/bin/kanos "/usr/local/bin/$n"; fi  # the old command keeps working
+    if [ -d "/opt/$n" ] && [ ! -L "/opt/$n" ]; then rm -rf "/opt/${n:?}"; fi
+    # Drive pools and cloud storage units (the running mounts stay; the new names take effect at the next start)
+    for u in /etc/systemd/system/$n-pool-*.service /etc/systemd/system/$n-cloud-*.service; do
+      [ -e "$u" ] || continue
+      f="$(basename "$u")"; new="/etc/systemd/system/kanos-${f#"$n"-}"
+      was=0; systemctl is-enabled --quiet "$f" 2>/dev/null && was=1
+      systemctl disable "$f" >/dev/null 2>&1 || true
+      # (the cache folder keeps its name: it may hold files that are not uploaded yet)
+      sed -e "s#/var/lib/$n/#/var/lib/kanos/#g; s#$n-pool-#kanos-pool-#g; s#$n-cloud-#kanos-cloud-#g; s#fsname=$n-#fsname=kanos-#g; s#LapiOS#KanOS#g; s#NovaOS#KanOS#g" "$u" > "$new"
+      rm -f "$u"
+      if [ "$was" = "1" ]; then systemctl daemon-reload; systemctl enable "$(basename "$new")" >/dev/null 2>&1 || true; fi
+      ok "$f -> $(basename "$new")"
+    done
+    if [ -f "$DATA_DIR/rclone.conf" ]; then sed -i "s/^${n}_path = /kanos_path = /" "$DATA_DIR/rclone.conf"; fi
+    if [ -f "/etc/samba/$n.conf" ] && [ ! -e /etc/samba/kanos.conf ]; then
+      mv "/etc/samba/$n.conf" /etc/samba/kanos.conf
+      sed -i "s#/etc/samba/$n.conf#/etc/samba/kanos.conf#" /etc/samba/smb.conf 2>/dev/null || true
+      systemctl reload smbd >/dev/null 2>&1 || systemctl reload smb >/dev/null 2>&1 || true
+      ok "Samba shares: /etc/samba/kanos.conf"
+    fi
+    if [ -d "/etc/$n" ]; then  # passwords of the network drives
+      mkdir -p /etc/kanos
+      chmod 700 /etc/kanos
+      for f in "/etc/$n"/*; do if [ -f "$f" ] && [ ! -e "/etc/kanos/$(basename "$f")" ]; then cp -p "$f" /etc/kanos/; fi; done
+    fi
+    if grep -q "# $n\$\|=/etc/$n/" /etc/fstab 2>/dev/null; then
+      cp -p /etc/fstab "/etc/fstab.pre-kanos.bak"
+      sed -i "s/# $n\$/# kanos/; s#=/etc/$n/#=/etc/kanos/#g" /etc/fstab
+      ok "Automatic mounts (/etc/fstab)"
+    fi
+    if [ -d "/etc/$n" ] && ! grep -q "/etc/$n/" /etc/fstab 2>/dev/null; then rm -rf "/etc/${n:?}"; fi
+    # Trash folders on every mounted file system
+    findmnt -rn -o TARGET 2>/dev/null | while IFS= read -r mp; do
+      mp="$(printf '%b' "$mp")"
+      if [ -d "$mp/.$n-trash" ] && [ ! -e "$mp/.kanos-trash" ]; then mv "$mp/.$n-trash" "$mp/.kanos-trash" 2>/dev/null && ok "Trash: $mp" || true; fi
+    done
+    # Locally built images
+    if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+      DIRS="$(docker ps -a --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u || true)"
+      for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$n-local/" || true); do
+        new="kanos-local/${img#"$n"-local/}"
+        docker tag "$img" "$new" || continue
+        for f in "$DATA_DIR"/apps/*/*.y*ml $(for d in $DIRS; do echo "$d/docker-compose.yml"; done); do
+          if [ -f "$f" ] && grep -q "$img" "$f"; then sed -i "s#$img#$new#g" "$f"; fi
+        done
+        docker rmi "$img" >/dev/null 2>&1 || true
+        ok "Image: $new"
+      done
+    fi
   done
   systemctl daemon-reload
-  rm -rf /var/cache/novaos-rclone
-  if [ -f "$DATA_DIR/rclone.conf" ]; then sed -i 's/^novaos_path = /lapios_path = /' "$DATA_DIR/rclone.conf"; fi
-  if [ -f /etc/samba/novaos.conf ]; then
-    mv /etc/samba/novaos.conf /etc/samba/lapios.conf
-    sed -i 's#/etc/samba/novaos.conf#/etc/samba/lapios.conf#' /etc/samba/smb.conf 2>/dev/null || true
-    systemctl reload smbd >/dev/null 2>&1 || systemctl reload smb >/dev/null 2>&1 || true
-    ok "Samba shares: /etc/samba/lapios.conf"
-  fi
-  if grep -q '# novaos$' /etc/fstab 2>/dev/null; then
-    cp /etc/fstab /etc/fstab.pre-lapios.bak
-    sed -i 's/# novaos$/# lapios/' /etc/fstab
-    ok "Automatic mounts (/etc/fstab)"
-  fi
-  # Trash folders on every mounted file system
-  for mp in $(findmnt -rn -o TARGET 2>/dev/null) "$DATA_DIR"; do
-    if [ -d "$mp/.novaos-trash" ] && [ ! -e "$mp/.lapios-trash" ]; then mv "$mp/.novaos-trash" "$mp/.lapios-trash" && ok "Trash: $mp" || true; fi
-  done
-  # Locally built images, app metadata, per-app VPN settings in compose folders
-  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
-    for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^novaos-local/' || true); do
-      docker tag "$img" "lapios-local/${img#novaos-local/}" && docker rmi "$img" >/dev/null && ok "Image: lapios-local/${img#novaos-local/}" || warn "Image could not be renamed: $img"
-    done
-    DIRS="$(docker ps -a --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u || true)"
-  else
-    DIRS=""
-  fi
-  for d in "$DATA_DIR"/apps/* $DIRS; do
-    [ -d "$d" ] || continue
-    if [ -f "$d/novaos.json" ] && [ ! -e "$d/lapios.json" ]; then mv "$d/novaos.json" "$d/lapios.json"; fi
-    if [ -d "$d/.novaos-vpn" ] && [ ! -e "$d/.lapios-vpn" ]; then mv "$d/.novaos-vpn" "$d/.lapios-vpn"; fi
-    for f in "$d"/docker-compose.yml "$d"/docker-compose.yaml "$d"/compose.yml "$d"/compose.yaml; do
-      if [ -f "$f" ] && grep -q 'novaos' "$f"; then
-        sed -i 's#novaos-local/#lapios-local/#g; s#\.novaos-vpn/#.lapios-vpn/#g; s#x-novaos-vpn#x-lapios-vpn#g' "$f" && ok "Compose: $f"
-      fi
-    done
-  done
-  # Backups: setting name and the archive names (so they are listed and rotated)
-  if [ -f "$DATA_DIR/config.json" ]; then
-    python3 - "$DATA_DIR/config.json" <<'PYEOF' || warn "Backup settings could not be converted."
-import json, os, re, sys
-p = sys.argv[1]
-with open(p, encoding="utf-8") as f:
-    cfg = json.load(f)
-changed = False
-for b in cfg.get("backups") or []:
-    if "include_novaos" in b:
-        b["include_lapios"] = b.pop("include_novaos", True)
-        changed = True
-    dest = b.get("dest")
-    if dest and os.path.isdir(dest):
-        for n in os.listdir(dest):
-            if re.match(r"^novaos-.*\.tar\.gz(\.part)?$", n) and not os.path.exists(os.path.join(dest, "lapios-" + n[7:])):
-                os.rename(os.path.join(dest, n), os.path.join(dest, "lapios-" + n[7:]))
-if changed:
-    with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
-    os.chmod(p + ".tmp", 0o600)
-    os.replace(p + ".tmp", p)
-PYEOF
-    ok "Backups"
-  fi
-fi
+  rm -f "$DATA_DIR/config.json.before-kanos"
+}
 
 # port check
 if systemctl is-active --quiet $SERVICE 2>/dev/null; then
-  step "Stopping running LapiOS for the update"
+  step "Stopping running KanOS for the update"
   systemctl stop $SERVICE
 fi
 if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep . >/dev/null; then
@@ -264,7 +296,7 @@ if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" 2>/dev/null | grep . >/
     lighttpd) warn "lighttpd uses (e.g., Pi-hole). Stop: sudo systemctl disable --now lighttpd" ;;
     docker-proxy) warn "A Docker container is using – adjust its port." ;;
   esac
-  warn "Or install on another port: sudo LAPIOS_PORT=8080 bash install.sh"
+  warn "Or install on another port: sudo KANOS_PORT=8080 bash install.sh"
   [ "${FORCE:-0}" = "1" ] || die "The port is in use. (You can continue with the FORCE=1 variable.)"
 fi
 
@@ -273,7 +305,7 @@ step "Files copied: $APP_DIR"
 mkdir -p "$APP_DIR" "$DATA_DIR/apps"
 chmod 700 "$DATA_DIR"
 rm -rf "$PREV_DIR"
-if [ -f "$UNIT" ] && [ -f "$APP_DIR/app/main.py" ]; then  # (after a rename from NovaOS there is no way back)
+if [ -z "$OLD" ] && [ -f "$UNIT" ] && [ -f "$APP_DIR/app/main.py" ]; then
   mkdir -m 700 "$PREV_DIR"
   for d in app web tests requirements.txt uninstall.sh; do if [ -e "$APP_DIR/$d" ]; then cp -a "$APP_DIR/$d" "$PREV_DIR/"; fi; done
   cp "$UNIT" "$PREV_DIR/service"
@@ -337,18 +369,18 @@ else
 fi
 
 # command-line tool
-cat > /usr/local/bin/lapios <<EOF
+cat > /usr/local/bin/kanos <<EOF
 #!/bin/sh
 exec $APP_DIR/venv/bin/python $APP_DIR/app/cli.py "\$@"
 EOF
-chmod 755 /usr/local/bin/lapios
-ok "Command-line tool: lapios (help: sudo lapios help)"
+chmod 755 /usr/local/bin/kanos
+ok "Command-line tool: kanos (help: sudo kanos help)"
 
 # ------------------------------------------------------------------ systemd service
 step "System service setup"
 cat > "$UNIT" <<EOF
 [Unit]
-Description=LapiOS - home server dashboard
+Description=KanOS - home server dashboard
 After=network-online.target docker.service
 Wants=network-online.target
 
@@ -356,9 +388,9 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=$APP_DIR
-Environment=LAPIOS_PORT=$PORT
-Environment=LAPIOS_DATA=$DATA_DIR
-Environment=LAPIOS_UNIT=$SERVICE.service
+Environment=KANOS_PORT=$PORT
+Environment=KANOS_DATA=$DATA_DIR
+Environment=KANOS_UNIT=$SERVICE.service
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$APP_DIR/venv/bin/python $APP_DIR/app/main.py
 Restart=always
@@ -376,7 +408,7 @@ ok "$SERVICE.service enabled and started"
 
 if [ "$QUICK" != "1" ] || [ "$PORT" != "${PREV_PORT:-}" ]; then  # quick update: the rule exists unless the port changed
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
-  ufw allow "$PORT/tcp" comment LapiOS >/dev/null && ok "UFW: $PORT/tcp is enabled"
+  ufw allow "$PORT/tcp" comment KanOS >/dev/null && ok "UFW: $PORT/tcp is enabled"
 fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd --permanent --add-port="$PORT/tcp" >/dev/null && firewall-cmd --reload >/dev/null && ok "firewalld: $PORT/tcp enabled"
@@ -394,11 +426,11 @@ if [ "$QUICK" != "1" ] && ! command -v docker >/dev/null; then
   fi
   if [ "$WANT" = "1" ]; then
     step "Docker installation (get.docker.com – may take a few minutes)"
-    if curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && sh /tmp/get-docker.sh >/tmp/lapios-docker-install.log 2>&1; then
+    if curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && sh /tmp/get-docker.sh >/tmp/kanos-docker-install.log 2>&1; then
       systemctl enable --now docker >/dev/null 2>&1 || true
       ok "Docker installed ($(docker --version 2>/dev/null))"
     else
-      warn "Docker installation failed (log: /tmp/lapios-docker-install.log) – can be installed from the UI and the Docker side later."
+      warn "Docker installation failed (log: /tmp/kanos-docker-install.log) – can be installed from the UI and the Docker side later."
     fi
     rm -f /tmp/get-docker.sh
     systemctl restart $SERVICE
@@ -416,18 +448,22 @@ for _ in $(seq 1 40); do
 done
 if [ "$UP" != "1" ]; then
   journalctl -u $SERVICE -n 40 --no-pager || true
-  die "LapiOS failed to start. Details: sudo lapios logs"
+  die "KanOS failed to start. Details: sudo kanos logs"
 fi
 ROLLBACK=0
 rm -rf "$PREV_DIR"
 ok "The web interface is responding"
+if [ -n "$OLD" ]; then
+  step "Finishing the change of name"
+  finish_rename || warn "Something could not be renamed - KanOS runs, see the messages above."
+fi
 
 if [ "${SKIP_SELFTEST:-0}" != "1" ] && { [ "$QUICK" != "1" ] || [ "${SELFTEST:-0}" = "1" ]; }; then
   step "Self-test (on an isolated test instance, not accessible to your settings)"
   if "$APP_DIR/venv/bin/python" "$APP_DIR/tests/selftest.py"; then
     ok "All tests successful"
   else
-    warn "Some tests failed – LapiOS still runs. Details above; can be rerun later: sudo lapios selftest"
+    warn "Some tests failed – KanOS still runs. Details above; can be rerun later: sudo kanos selftest"
   fi
 fi
 
@@ -435,15 +471,15 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "$IP" ] || IP="$(hostname)"
 URL="http://$IP"; [ "$PORT" = "80" ] || URL="$URL:$PORT"
 echo
-echo "${c_ok}${c_b} ✦ LapiOS is running!${c_0}"
+echo "${c_ok}${c_b} ✦ KanOS is running!${c_0}"
 echo
 echo "    Open in browser: ${c_b}$URL${c_0}"
 if ! "$APP_DIR/venv/bin/python" -c "import json,sys; sys.exit(0 if json.load(open('$DATA_DIR/config.json')).get('users') else 1)" 2>/dev/null; then
   echo "    Create administrator account on first launch."
 fi
 echo
-echo "    sudo lapios status status"
-echo "    sudo lapios logs -f log"
-echo "    sudo lapios reset-password forgotten password"
-echo "    sudo lapios help for additional commands"
+echo "    sudo kanos status status"
+echo "    sudo kanos logs -f log"
+echo "    sudo kanos reset-password forgotten password"
+echo "    sudo kanos help for additional commands"
 echo

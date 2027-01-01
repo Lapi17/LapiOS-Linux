@@ -1,8 +1,8 @@
-<p align="center"><img src="lapios/web/icon.svg" width="120" alt="LapiOS logo"></p>
-<h1 align="center">LapiOS for Linux</h1>
+<p align="center"><img src="kanos/web/icon.svg" width="120" alt="KanOS logo"></p>
+<h1 align="center">KanOS for Linux</h1>
 <p align="center">A lightweight, self-hosted home server dashboard for Linux, with a glass dark interface.</p>
 
-> Looking for Windows? See **[LapiOS for Windows](https://github.com/Lapi17/LapiOS-Windows)**.
+> Looking for Windows? See **[KanOS for Windows](https://github.com/Lapi17/KanOS-Windows)**.
 
 ## Features
 
@@ -13,7 +13,7 @@
 - **Storage** - SMART status, mounting, formatting, drive pooling with mergerfs (no reformatting), NAS mounts, Samba shares
 - **NVIDIA GPU** - one switch to pass the GPU to a container, for example for Jellyfin transcoding
 - **System** - firewall (UFW), scheduled backups, automatic updates, cron, services, logs, web terminal
-- **Your own name and logo** - shown in the top left corner and on the login page (Settings > Appearance)
+- **Your own name and logo** - shown in the top left corner, on the login page and on the browser tab (Settings > Appearance)
 - **Accounts** - administrators and restricted users, two-factor authentication, password confirmation for critical actions
 - **Languages** - English (default) and Hungarian
 
@@ -24,20 +24,20 @@ Linux with systemd and Python 3 (developed on Ubuntu 24.04). Docker can be insta
 ## Install
 
 ```sh
-git clone <repository-url> lapios-src
-cd lapios-src
+git clone <repository-url> kanos-src
+cd kanos-src
 python3 build_installer.py
-sudo bash dist/linux/lapios-installer.sh
+sudo bash dist/linux/kanos-installer.sh
 ```
 
-The interface listens on port 80. To use another port: `sudo LAPIOS_PORT=8080 bash dist/linux/lapios-installer.sh`
+The interface listens on port 80. To use another port: `sudo KANOS_PORT=8080 bash dist/linux/kanos-installer.sh`
 
-Updates can be installed with one click from **System > Updates from GitHub** (only packages signed with the LapiOS release key are accepted), from **System > Update LapiOS**, or by running the installer again. If LapiOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept. You can update from any earlier version directly to the latest one. Without internet the update stops before changing anything, and if the new version does not start, the previous one is put back.
+Updates can be installed with one click from **System > Updates from GitHub** (only packages signed with the KanOS release key are accepted), from **System > Update KanOS**, or by running the installer again. If KanOS is already installed, the installer only replaces the program files (quick update); `FULL=1` forces a complete reinstallation. Your accounts, settings and apps are kept. You can update from any earlier version directly to the latest one. Without internet the update stops before changing anything, and if the new version does not start, the previous one is put back.
 
 ## Command line
 
 ```sh
-sudo lapios help
+sudo kanos help
 ```
 
 Commands include `status`, `logs`, `restart`, `reset-password`, `disable-2fa`, `port`, `selftest` and `uninstall`.
@@ -48,25 +48,25 @@ Commands include `status`, `logs`, `restart`, `reset-password`, `disable-2fa`, `
 | --- | --- |
 | `linux/` | Installer of the Linux edition |
 | `windows/` | Installer and [description](windows/README.md) of the Windows edition |
-| `lapios/` | The program itself, shared by both editions: |
-| `lapios/app/` | Python backend (FastAPI) |
-| `lapios/web/` | Vanilla JavaScript interface, no build step |
-| `lapios/web/i18n/` | Translations. Keys are the English strings, `{}` is a dynamic value |
-| `lapios/tests/selftest.py` | Self-test on an isolated instance |
+| `kanos/` | The program itself, shared by both editions: |
+| `kanos/app/` | Python backend (FastAPI) |
+| `kanos/web/` | Vanilla JavaScript interface, no build step |
+| `kanos/web/i18n/` | Translations. Keys are the English strings, `{}` is a dynamic value |
+| `kanos/tests/selftest.py` | Self-test on an isolated instance |
 
 ```sh
-python3 lapios/tests/selftest.py
+python3 kanos/tests/selftest.py
 ```
 
-Installations made under the project's former name (NovaOS) are renamed automatically by the installer (service, folders, images, shares, backups).
+KanOS was called LapiOS before version 1.6.0 (and NovaOS before that). An installation under a former name is taken over automatically by the update: service, folders, shares, mounts and apps; accounts and settings are kept. If the new version does not start, the previous one is put back.
 
 ## Security
 
-LapiOS runs as root, like other server panels. **Do not expose it directly to the internet.** For remote access use a VPN such as Tailscale or WireGuard. This is a hobby project, provided without warranty.
+KanOS runs as root, like other server panels. **Do not expose it directly to the internet.** For remote access use a VPN such as Tailscale or WireGuard. This is a hobby project, provided without warranty.
 
 ## Support
 
-If you find LapiOS useful, you can support it on Solana:
+If you find KanOS useful, you can support it on Solana:
 
 `Dxr2h83Er21BEvMjNChsogznA6NSwX7EsD5kdggLNYJe`
 
